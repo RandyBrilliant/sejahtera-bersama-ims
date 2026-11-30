@@ -18,8 +18,8 @@ from .models import (
     SalesOrder,
     SalesOrderLine,
     Wilayah,
+    _invoice_date_h_plus_one,
 )
-from .models import _invoice_date_h_plus_one
 from .utils import next_order_code, recompute_order_totals
 
 
