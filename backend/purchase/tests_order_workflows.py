@@ -471,6 +471,27 @@ class PreprintedReceiptLayoutTests(TestCase):
         for text in rest:
             self.assertAlmostEqual(drawn[text][0], DEFAULT_LAYOUT.preprinted_address_first_left, places=3)
 
+    def test_buyer_name_is_not_smaller_than_address(self):
+        from purchase.receipt_pdf import DEFAULT_LAYOUT
+
+        self.order.customer.name = "PT SUKSES USAHA NIRWANA"
+        self.order.customer.save()
+        self._draw()
+        name_codes = [code for code in self.codes if "PT SUKSES USAHA NIRWANA" in code]
+        self.assertEqual(len(name_codes), 1, self.codes)
+        # Condensed horizontally, but never printed below the alamat font size.
+        size = float(name_codes[0].split(" Tf")[0].split()[-1])
+        self.assertGreaterEqual(size, DEFAULT_LAYOUT.font_buyer_address)
+
+    def test_rows_sit_above_pad_rules(self):
+        from purchase.receipt_pdf import DEFAULT_LAYOUT
+
+        # Pad rules at 43.7 + n * 6.3 mm; baselines must land inside a cell, near its bottom rule.
+        for index in range(DEFAULT_LAYOUT.row_count):
+            baseline = DEFAULT_LAYOUT.first_row_baseline_top + index * DEFAULT_LAYOUT.row_height
+            offset = (baseline - 43.7) % 6.3
+            self.assertGreater(offset, 4.0, baseline)
+
     def test_single_letter_stays_with_next_word(self):
         from reportlab.pdfgen import canvas
 

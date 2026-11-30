@@ -105,7 +105,8 @@ class ReceiptLayout:
     preprinted_day_right: float = 100.5
     preprinted_date_left: float = 108.5
     preprinted_date_right: float = 145.0
-    preprinted_date_value_top: float = 12.6
+    # Sits on the hari / tanggal rule (~16.6 mm, Nov 2026 photo) instead of floating above it.
+    preprinted_date_value_top: float = 15.9
 
     kepada_label_top: float = 15.5
     kepada_label_x: float = 78.0
@@ -118,17 +119,23 @@ class ReceiptLayout:
     kepada_line_tops: tuple[float, ...] = (21.0, 26.8, 32.6)
     # Full mode: name + up to 3 address lines (shifted up with tanggal).
     full_kepada_line_tops: tuple[float, ...] = (15.0, 19.3, 23.6, 27.9)
-    # Preprinted: name on the KEPADA YTH. line, alamat on the pad lines below it,
-    # all alamat lines left-aligned with ``preprinted_address_first_left``.
-    preprinted_buyer_top: float = 17.6
+    # Preprinted: name on the KEPADA YTH. rule (right after the label), alamat on the
+    # two pad rules below it, all alamat lines left-aligned with
+    # ``preprinted_address_first_left``. Pad rules measured at ~22.2 / 28.2 / 34.1 mm
+    # (Nov 2026 photo); baselines sit just above each rule so ink is not struck through.
+    preprinted_buyer_top: float = 21.5
+    preprinted_buyer_left: float = 107.0
     preprinted_buyer_right: float = 145.0
-    # Baseline tops of the alamat lines under the name: the two pad lines, then one
-    # spare line above the table so long alamat stays readable.
-    preprinted_address_tops: tuple[float, ...] = (24.0, 30.2, 36.2)
+    preprinted_address_tops: tuple[float, ...] = (27.5, 33.4)
+    # Only used when the alamat cannot fit the two pad rules even at the minimum font
+    # (it crowds the table's top rule, so it is a last resort).
+    preprinted_address_spare_top: float = 36.4
     # Every alamat line starts at the same left edge as the first one (under the
     # hari), rather than following the shorter pad lines.
     preprinted_address_first_left: float = 83.0
+    # Name never prints smaller than the alamat; it condenses horizontally instead.
     font_preprinted_buyer: float = 11.5
+    buyer_min_horiz_scale: float = 50.0
     font_buyer_address: float = 11.0
     font_buyer_address_min: float = 8.0
 
@@ -142,12 +149,14 @@ class ReceiptLayout:
     full_faktur_value_x: float = 36.0
     full_font_faktur: float = 9.0
 
-    # Table (preprinted pad calibration).
+    # Table (preprinted pad calibration). Pad row rules at ~43.7, 49.9, 56.0 … 93.9 mm
+    # (6.3 mm pitch, Nov 2026 photo). The first ruled row is left free; item baselines
+    # sit ~0.9 mm above each lower rule so the rule never cuts through the text.
     table_top: float = 40.0
     header_bottom: float = 47.0
     table_bottom: float = 91.0
-    first_row_baseline_top: float = 53.0
-    row_height: float = 6.0
+    first_row_baseline_top: float = 55.1
+    row_height: float = 6.3
     row_count: int = 7
     # Full mode: item table + small totals box under @ Rp/kg + Jumlah Harga only.
     full_table_top: float = 32.5
@@ -214,11 +223,12 @@ class ReceiptLayout:
     full_notice_box_radius: float = 0.8
     full_total_label_top: float = 93.8
     full_total_value_top: float = 93.8
-    # Preprinted pad: grand total under Jumlah Harga; nudge up to share Jumlah baseline.
+    # Preprinted pad: grand total under Jumlah Harga, on the "Jumlah  Rp." baseline
+    # (94.6 crossed the table's bottom rule in the Nov 2026 print).
     preprinted_total_value_right: float = 143.0
     # Leftmost ink for the grand total so it never reaches the pre-printed "Rp.".
     preprinted_total_value_left: float = 123.5
-    preprinted_total_value_top: float = 94.6
+    preprinted_total_value_top: float = 97.3
 
     def x(self, left_mm: float) -> float:
         """Convert a left-based millimetre value to canvas units."""
@@ -657,6 +667,100 @@ def _draw_template(pdf: canvas.Canvas, layout: ReceiptLayout) -> None:
     )
 
 
+def _split_to_fit(
+    pdf: canvas.Canvas,
+    text: str,
+    font: str,
+    size: float,
+    max_width: float,
+    min_scale: float,
+) -> tuple[str, str]:
+    """Split ``text`` at a word so the head fits ``max_width`` mm when condensed."""
+    limit = max_width * mm * 100 / min_scale
+    words = text.split()
+    head = words[0] if words else ""
+    index = 1
+    while index < len(words) and _printed_width(pdf, f"{head} {words[index]}", font, size) <= limit:
+        head = f"{head} {words[index]}"
+        index += 1
+    return head, " ".join(words[index:])
+
+
+def _draw_preprinted_buyer(pdf: canvas.Canvas, layout: ReceiptLayout, order) -> None:
+    """Pad KEPADA YTH. block: name after the label, alamat on the full rules below.
+
+    The name keeps at least the alamat font size (condensing horizontally instead of
+    shrinking). Only a name too long even when condensed spills its remainder onto the
+    first alamat rule. The alamat fills each full-width rule before wrapping to the next.
+    """
+    address_left = layout.preprinted_address_first_left
+    full_width = layout.preprinted_buyer_right - address_left
+    tops = list(layout.preprinted_address_tops)
+    # Left edge / width of each alamat slot; the first may be shortened by a spilled name.
+    lefts = [address_left] * len(tops)
+    widths = [full_width] * len(tops)
+
+    if order.customer_id:
+        name = _caps(order.customer.name.strip())
+        name_left = layout.preprinted_buyer_left
+        name_width = layout.preprinted_buyer_right - name_left
+        head, rest = _split_to_fit(
+            pdf, name, FONT, layout.font_preprinted_buyer, name_width, layout.buyer_min_horiz_scale
+        )
+        _draw_fitted(
+            pdf,
+            layout.x(name_left),
+            layout.y(layout.preprinted_buyer_top),
+            head,
+            FONT,
+            layout.font_preprinted_buyer,
+            name_width,
+            layout.font_buyer_address,
+            layout.buyer_min_horiz_scale,
+        )
+        if rest and tops:
+            rest_width = _draw_fitted(
+                pdf,
+                layout.x(address_left),
+                layout.y(tops[0]),
+                rest,
+                FONT,
+                layout.font_preprinted_buyer,
+                full_width,
+                layout.font_buyer_address,
+                layout.buyer_min_horiz_scale,
+            )
+            # The alamat continues on the same rule, after the spilled name.
+            lefts[0] = address_left + rest_width + 3.0
+            widths[0] = layout.preprinted_buyer_right - lefts[0]
+            if widths[0] < 15.0:
+                tops, lefts, widths = tops[1:], lefts[1:], widths[1:]
+
+    address = _caps(" ".join(_address_lines(order.customer, max_lines=12)))
+    if not address or not tops:
+        return
+
+    def wrap() -> tuple[list[str], float]:
+        return _wrap_into_slots(
+            pdf,
+            address,
+            FONT,
+            layout.font_buyer_address,
+            layout.font_buyer_address_min,
+            widths,
+        )
+
+    addr_lines, addr_size = wrap()
+    if addr_lines and addr_lines[-1].endswith("…"):
+        tops.append(layout.preprinted_address_spare_top)
+        lefts.append(address_left)
+        widths.append(full_width)
+        addr_lines, addr_size = wrap()
+    pdf.setFont(FONT, addr_size)
+    for raw, top, left in zip(addr_lines, tops, lefts):
+        pdf.drawString(layout.x(left), layout.y(top), raw)
+
+
 def _draw_values(
     pdf: canvas.Canvas,
     layout: ReceiptLayout,
@@ -738,36 +842,9 @@ def _draw_values(
         for raw, top in zip(wrapped, kepada_tops):
             pdf.drawString(layout.x(name_x), layout.y(top), raw)
     else:
-        # Nota lama (preprinted): name on the KEPADA YTH. line, alamat directly below it.
-        name_x = layout.kepada_value_x
-        if order.customer_id:
-            _draw_fitted(
-                pdf,
-                layout.x(name_x),
-                layout.y(layout.preprinted_buyer_top),
-                _caps(order.customer.name.strip()),
-                FONT,
-                layout.font_preprinted_buyer,
-                layout.preprinted_buyer_right - name_x,
-                layout.font_buyer_address_min,
-                layout.min_horiz_scale,
-            )
-
-        address = " ".join(_address_lines(order.customer, max_lines=12))
-        if address:
-            tops = layout.preprinted_address_tops
-            lefts = [layout.preprinted_address_first_left] * len(tops)
-            addr_lines, addr_size = _wrap_into_slots(
-                pdf,
-                _caps(address),
-                FONT,
-                layout.font_buyer_address,
-                layout.font_buyer_address_min,
-                [layout.preprinted_buyer_right - left for left in lefts],
-            )
-            pdf.setFont(FONT, addr_size)
-            for raw, top, left in zip(addr_lines, tops, lefts):
-                pdf.drawString(layout.x(left), layout.y(top), raw)
+        # Nota lama (preprinted): name on the KEPADA YTH. rule, alamat on the full-width
+        # rules below it.
+        _draw_preprinted_buyer(pdf, layout, order)
 
     # Bon / Faktur number (full mode only; pad already has the red serial).
     if include_faktur_number:
