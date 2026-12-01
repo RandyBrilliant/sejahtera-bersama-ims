@@ -68,6 +68,8 @@ class PurchaseCancelVerifyLockTests(TestCase):
         self.assertEqual(self.inv.remaining_stock, Decimal("15"))
         # (10*10000 + 5*12000) / 15 = 10666.666… → stored with 2 dp
         self.assertEqual(self.inv.avg_cost_idr, Decimal("10666.67"))
+        movement = self.inv.stock_movements.get()
+        self.assertEqual(movement.purchase_in_order_id, self.order.pk)
 
     def test_warehouse_cannot_verify(self):
         self.client.force_authenticate(self.warehouse)
@@ -288,6 +290,151 @@ class SalesCancelVerifyTests(TestCase):
         self.assertFalse(any("0812" in t for t in drawn), drawn)
 
 
+class SalesStockReservedOnCreateTests(TestCase):
+    """Stok utama is deducted when a sales order is created, not when it is verified."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            "owner4", full_name="Owner", role=UserRole.LEADERSHIP, password="pass"
+        )
+        self.admin = User.objects.create_user(
+            "admin4", full_name="Admin", role=UserRole.ADMIN, password="pass"
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.product = Product.objects.create(
+            name="Bawang Goreng",
+            variant_name="Original",
+            price_per_kg_idr=100000,
+            remaining_mass_grams=Decimal("5000"),
+            avg_cost_per_kg_idr=Decimal("60000"),
+        )
+        self.pkg = ProductPackaging.objects.create(
+            product=self.product, label="250g", net_mass_kg=Decimal("0.25")
+        )
+        self.pkg_half = ProductPackaging.objects.create(
+            product=self.product, label="500g", net_mass_kg=Decimal("0.5")
+        )
+        self.customer = Customer.objects.create(name="Toko D", address="Jl. D")
+
+    def _create(self, quantity="4", pkg=None):
+        return self.client.post(
+            "/api/purchase/sales-orders/",
+            {
+                "customer": self.customer.pk,
+                "lines": [{"product_packaging": (pkg or self.pkg).pk, "quantity": quantity}],
+            },
+            format="json",
+        )
+
+    def _mass(self):
+        self.product.refresh_from_db()
+        return self.product.remaining_mass_grams
+
+    def test_create_deducts_stock_and_links_movement(self):
+        resp = self._create("4")
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.data["status"], OrderStatus.AWAITING_PAYMENT)
+        self.assertIsNotNone(resp.data["stock_committed_at"])
+        self.assertEqual(self._mass(), Decimal("4000"))
+        order = SalesOrder.objects.get(pk=resp.data["id"])
+        movement = order.stock_movements.get()
+        self.assertEqual(movement.movement_type, "OUT")
+        self.assertEqual(movement.mass_grams, Decimal("1000"))
+        self.assertEqual(order.lines.get().cogs_material_idr, 60000)
+
+        listing = self.client.get(f"/api/inventory/product-stock-movements/?sales_order={order.pk}")
+        self.assertEqual(listing.status_code, 200, listing.content)
+        self.assertEqual(listing.data["results"][0]["sales_order_code"], order.order_code)
+
+    def test_create_rejected_when_stock_short(self):
+        resp = self._create("21")  # 5250 g > 5000 g
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertIn("Stok utama tidak cukup", resp.data["detail"])
+        self.assertEqual(SalesOrder.objects.count(), 0)
+        self.assertEqual(self._mass(), Decimal("5000"))
+
+    def test_verify_does_not_deduct_again(self):
+        order_id = self._create("4").data["id"]
+        order = SalesOrder.objects.get(pk=order_id)
+        order.payment_proof = SimpleUploadedFile("proof.jpg", b"fake", content_type="image/jpeg")
+        order.save(update_fields=["payment_proof"])
+        self.client.force_authenticate(self.owner)
+        resp = self.client.post(f"/api/purchase/sales-orders/{order_id}/verify/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._mass(), Decimal("4000"))
+        self.assertEqual(order.stock_movements.count(), 1)
+
+    def test_cancel_returns_stock(self):
+        self.product.tracks_tepung = True
+        self.product.tepung_mass_grams = Decimal("1000")
+        self.product.save(update_fields=["tracks_tepung", "tepung_mass_grams"])
+        order_id = self._create("4").data["id"]
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.tepung_mass_grams, Decimal("800"))
+
+        resp = self.client.post(f"/api/purchase/sales-orders/{order_id}/cancel/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.remaining_mass_grams, Decimal("5000"))
+        self.assertEqual(self.product.tepung_mass_grams, Decimal("1000"))
+        self.assertEqual(self.product.avg_cost_per_kg_idr, Decimal("60000"))
+        back = self.product.stock_movements.get(movement_type="IN")
+        self.assertEqual(back.sales_order_id, order_id)
+        self.assertTrue(back.note.startswith("BATAL PENJUALAN"))
+
+    def test_editing_lines_adjusts_only_changed_quantity(self):
+        order_id = self._create("4").data["id"]
+        url = f"/api/purchase/sales-orders/{order_id}/"
+
+        # Same mass in a different kemasan (2 x 500 g = 4 x 250 g): no new movements.
+        resp = self.client.patch(
+            url, {"lines": [{"product_packaging": self.pkg_half.pk, "quantity": "2"}]}, format="json"
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        order = SalesOrder.objects.get(pk=order_id)
+        self.assertEqual(order.stock_movements.count(), 1)
+        self.assertEqual(order.lines.get().cogs_material_idr, 60000)
+        self.assertEqual(self._mass(), Decimal("4000"))
+
+        # Increase to 6 x 500 g = 3000 g.
+        resp = self.client.patch(
+            url, {"lines": [{"product_packaging": self.pkg_half.pk, "quantity": "6"}]}, format="json"
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._mass(), Decimal("2000"))
+
+        # Too much: rejected, stock untouched.
+        resp = self.client.patch(
+            url, {"lines": [{"product_packaging": self.pkg_half.pk, "quantity": "11"}]}, format="json"
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertEqual(self._mass(), Decimal("2000"))
+        self.assertEqual(SalesOrder.objects.get(pk=order_id).lines.get().quantity, Decimal("6"))
+
+    def test_cancel_legacy_uncommitted_order_does_not_add_stock(self):
+        order = SalesOrder.objects.create(
+            order_code="SO-LEGACY-1", customer=self.customer, status=OrderStatus.AWAITING_PAYMENT
+        )
+        SalesOrderLine.objects.create(
+            order=order, product_packaging=self.pkg, quantity=Decimal("4"), unit_price_idr=25000
+        )
+        resp = self.client.post(f"/api/purchase/sales-orders/{order.pk}/cancel/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._mass(), Decimal("5000"))
+        self.assertFalse(order.stock_movements.exists())
+
+    def test_inventory_summary_cache_cleared(self):
+        from django.core.cache import cache
+
+        from inventory.summary import INVENTORY_SUMMARY_CACHE_KEY
+
+        cache.set(INVENTORY_SUMMARY_CACHE_KEY, {"stale": True})
+        with self.captureOnCommitCallbacks(execute=True):
+            self._create("4")
+        self.assertIsNone(cache.get(INVENTORY_SUMMARY_CACHE_KEY))
+
+
 class SalesLinePackagingTypeTests(TestCase):
     """Jenis kemasan (Bal / Kotak / Pcs) is chosen per sales line, not on the kemasan master."""
 
@@ -301,7 +448,7 @@ class SalesLinePackagingTypeTests(TestCase):
             name="Bawang Goreng",
             variant_name="Original",
             price_per_kg_idr=100000,
-            remaining_mass_grams=Decimal("5000"),
+            remaining_mass_grams=Decimal("500000"),  # orders now take stock on creation
         )
         self.pkg = ProductPackaging.objects.create(
             product=self.product, label="1/2 KG", net_mass_kg=Decimal("0.5")

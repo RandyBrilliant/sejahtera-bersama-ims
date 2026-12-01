@@ -518,6 +518,7 @@ class IngredientStockMovementViewSet(InventorySummaryCacheMixin, AuditTrailMixin
     def get_queryset(self):
         return IngredientStockMovement.objects.select_related(
             "ingredient_inventory__ingredient",
+            "purchase_in_order",
             "created_by",
             "updated_by",
         )
@@ -630,6 +631,7 @@ class ProductStockMovementViewSet(InventorySummaryCacheMixin, AuditTrailMixin, v
     def get_queryset(self):
         return ProductStockMovement.objects.select_related(
             "product",
+            "sales_order",
             "product_packaging",
             "product_packaging__product",
             "created_by",

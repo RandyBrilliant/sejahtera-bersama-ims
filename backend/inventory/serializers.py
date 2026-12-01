@@ -263,6 +263,9 @@ class IngredientStockMovementSerializer(serializers.ModelSerializer):
         source="ingredient_inventory.ingredient.default_unit",
         read_only=True,
     )
+    purchase_in_order_code = serializers.CharField(
+        source="purchase_in_order.order_code", read_only=True, default=None
+    )
 
     class Meta:
         model = IngredientStockMovement
@@ -274,6 +277,8 @@ class IngredientStockMovementSerializer(serializers.ModelSerializer):
             "movement_type",
             "quantity",
             "unit_cost_idr",
+            "purchase_in_order",
+            "purchase_in_order_code",
             "note",
             "movement_at",
             "created_at",
@@ -281,7 +286,15 @@ class IngredientStockMovementSerializer(serializers.ModelSerializer):
             "created_by",
             "updated_by",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "created_by", "updated_by"]
+        read_only_fields = [
+            "id",
+            "purchase_in_order",
+            "purchase_in_order_code",
+            "created_at",
+            "updated_at",
+            "created_by",
+            "updated_by",
+        ]
 
     def validate_note(self, value: str) -> str:
         return (value or "").strip().upper()
@@ -315,6 +328,7 @@ class ProductStockMovementSerializer(serializers.ModelSerializer):
     product_packaging_net_mass_kg = serializers.SerializerMethodField(read_only=True)
     product_variant_name = serializers.CharField(source="product.variant_name", read_only=True)
     total_mass_grams = serializers.SerializerMethodField(read_only=True)
+    sales_order_code = serializers.CharField(source="sales_order.order_code", read_only=True, default=None)
 
     class Meta:
         model = ProductStockMovement
@@ -332,6 +346,8 @@ class ProductStockMovementSerializer(serializers.ModelSerializer):
             "unit_cost_per_kg_idr",
             "stock_component",
             "tepung_mass_grams",
+            "sales_order",
+            "sales_order_code",
             "note",
             "movement_at",
             "created_at",
@@ -340,6 +356,8 @@ class ProductStockMovementSerializer(serializers.ModelSerializer):
             "updated_by",
         ]
         read_only_fields = [
+            "sales_order",
+            "sales_order_code",
             "id",
             "product_packaging_label",
             "product_packaging_net_mass_kg",

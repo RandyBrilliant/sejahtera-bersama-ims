@@ -284,6 +284,15 @@ class IngredientStockMovement(AuditModel):
         related_name="stock_movements",
         verbose_name=_("ingredient inventory"),
     )
+    purchase_in_order = models.ForeignKey(
+        "purchase.PurchaseInOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+        verbose_name=_("purchase in order"),
+        help_text=_("Order pembelian that produced this movement; null for manual entries."),
+    )
     movement_type = models.CharField(
         _("movement type"),
         max_length=3,
@@ -348,6 +357,15 @@ class ProductStockMovement(AuditModel):
         blank=True,
         verbose_name=_("product packaging"),
         help_text=_("Optional SKU context (production, sales lines); null for manual mass-only entries."),
+    )
+    sales_order = models.ForeignKey(
+        "purchase.SalesOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+        verbose_name=_("sales order"),
+        help_text=_("Order penjualan that produced this movement; null for manual entries."),
     )
     movement_type = models.CharField(
         _("movement type"),

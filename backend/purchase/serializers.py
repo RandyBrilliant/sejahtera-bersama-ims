@@ -20,6 +20,11 @@ from .models import (
     Wilayah,
     _invoice_date_h_plus_one,
 )
+from .sales_stock import (
+    commit_sales_order_lines,
+    mass_by_product,
+    resync_sales_order_stock,
+)
 from .utils import next_order_code, recompute_order_totals
 
 
@@ -466,6 +471,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             "verified_by",
             "prepared_at",
             "prepared_by",
+            "stock_committed_at",
             "notes",
             "lines",
             "created_at",
@@ -489,6 +495,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             "verified_by",
             "prepared_at",
             "prepared_by",
+            "stock_committed_at",
             "created_at",
             "updated_at",
             "created_by",
@@ -568,8 +575,19 @@ class SalesOrderSerializer(serializers.ModelSerializer):
                 created_by=user,
                 updated_by=updated_by,
             )
+        # Goods leave stok utama as soon as the order exists (before payment is verified).
+        order.stock_committed_at = timezone.now()
+        # Raises InsufficientStockError (rolled back; SalesOrderViewSet turns it into a 400).
+        commit_sales_order_lines(
+            order,
+            order.lines.select_related("product_packaging__product"),
+            user,
+            now=order.stock_committed_at,
+        )
         recompute_order_totals(order)
-        order.save(update_fields=["subtotal_idr", "tax_amount_idr", "total_idr", "updated_at"])
+        order.save(
+            update_fields=["subtotal_idr", "tax_amount_idr", "total_idr", "stock_committed_at", "updated_at"]
+        )
         return order
 
     @transaction.atomic
@@ -615,6 +633,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             if instance.status not in (OrderStatus.DRAFT, OrderStatus.SUBMITTED, OrderStatus.AWAITING_PAYMENT):
                 raise serializers.ValidationError({"lines": ["Baris hanya dapat diubah saat status masih draft/submitted/awaiting payment."]})
             allow_custom = _request_user_can_set_custom_line_price(request)
+            old_mass = mass_by_product(instance.lines.select_related("product_packaging"))
             instance.lines.all().delete()
             for row in lines_data:
                 packaging = row["product_packaging"]
@@ -631,6 +650,13 @@ class SalesOrderSerializer(serializers.ModelSerializer):
                     unit_price_per_kg_idr=per_kg,
                     created_by=user,
                     updated_by=user,
+                )
+            if instance.stock_committed_at:
+                resync_sales_order_stock(
+                    instance,
+                    old_mass,
+                    instance.lines.select_related("product_packaging__product"),
+                    user,
                 )
         recompute_order_totals(instance)
         instance.save(update_fields=["subtotal_idr", "tax_amount_idr", "total_idr", "updated_at", "updated_by"])

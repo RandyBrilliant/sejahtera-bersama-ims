@@ -280,6 +280,9 @@ class SalesOrder(AuditModel):
         related_name="prepared_sales_orders",
         verbose_name=_("prepared by"),
     )
+    # When the goods were taken out of stok utama: at creation for new orders, at verify
+    # for legacy orders created before stock was reserved on creation.
+    stock_committed_at = models.DateTimeField(_("stock committed at"), null=True, blank=True)
     notes = models.TextField(_("notes"), blank=True)
 
     class Meta:

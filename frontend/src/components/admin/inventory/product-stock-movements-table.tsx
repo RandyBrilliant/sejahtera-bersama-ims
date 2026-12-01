@@ -6,6 +6,7 @@ import {
   type ColumnDef,
 } from '@tanstack/react-table'
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -139,9 +140,17 @@ export function ProductStockMovementsTable() {
         accessorKey: 'note',
         header: () => sortHeader('Catatan', 'note'),
         cell: ({ row }) => (
-          <span className="text-on-surface-variant max-w-[160px] truncate text-sm">
-            {row.original.note || '—'}
-          </span>
+          <div className="max-w-[160px] space-y-0.5">
+            <p className="text-on-surface-variant truncate text-sm">{row.original.note || '—'}</p>
+            {row.original.sales_order != null && row.original.sales_order_code ? (
+              <Link
+                to={`/admin/pesanan/penjualan/${row.original.sales_order}`}
+                className="text-primary text-xs font-medium hover:underline"
+              >
+                Lihat order {row.original.sales_order_code}
+              </Link>
+            ) : null}
+          </div>
         ),
       },
       {

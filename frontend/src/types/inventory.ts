@@ -157,6 +157,9 @@ export type IngredientStockMovement = {
   movement_type: StockMovementType
   quantity: string
   unit_cost_idr: string | null
+  /** Order pembelian asal mutasi ini (null = input manual). */
+  purchase_in_order: number | null
+  purchase_in_order_code: string | null
   note: string
   movement_at: string
   created_at: string
@@ -181,6 +184,9 @@ export type ProductStockMovement = {
   stock_component: StockComponent | ''
   /** Bagian massa mutasi ini yang masuk/keluar dari stok tepung (gram). */
   tepung_mass_grams: string
+  /** Order penjualan asal mutasi ini (null = input manual / produksi). */
+  sales_order: number | null
+  sales_order_code: string | null
   note: string
   movement_at: string
   created_at: string

@@ -1,4 +1,3 @@
-from collections import defaultdict
 from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -34,11 +33,9 @@ from expenses.reporting import opex_total_for_range
 from inventory.models import (
     IngredientInventory,
     IngredientStockMovement,
-    Product,
-    ProductStockMovement,
     StockMovementType,
 )
-from inventory.product_stock import tepung_mass_for_movement, weighted_moving_average
+from inventory.product_stock import weighted_moving_average
 from payroll.costing import production_labor_for_range
 
 from .envelope_pdf import build_sales_order_envelope_pdf
@@ -59,6 +56,12 @@ from .models import (
     Wilayah,
 )
 from .receipt_pdf import build_sales_order_receipt_pdf
+from .sales_stock import (
+    InsufficientStockError,
+    commit_sales_order_lines,
+    invalidate_inventory_summary_on_commit,
+    release_sales_order_stock,
+)
 from .serializers import (
     CustomerProductPriceSerializer,
     CustomerSerializer,
@@ -268,6 +271,7 @@ class PurchaseInOrderViewSet(viewsets.ModelViewSet):
             inv.save(update_fields=["remaining_stock", "avg_cost_idr", "updated_by", "updated_at"])
             IngredientStockMovement.objects.create(
                 ingredient_inventory=inv,
+                purchase_in_order=order,
                 movement_type=StockMovementType.IN,
                 quantity=line.quantity,
                 unit_cost_idr=line.unit_cost_idr,
@@ -281,6 +285,7 @@ class PurchaseInOrderViewSet(viewsets.ModelViewSet):
         order.verified_by = request.user
         order.updated_by = request.user
         order.save(update_fields=["status", "verified_at", "verified_by", "updated_by", "updated_at"])
+        invalidate_inventory_summary_on_commit()
         return Response(PurchaseInOrderSerializer(order, context={"request": request}).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"], url_path="cancel")
@@ -560,6 +565,18 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user)
 
+    def create(self, request, *args, **kwargs):
+        try:
+            return super().create(request, *args, **kwargs)
+        except InsufficientStockError as exc:
+            return Response({"detail": str(exc), "code": "validation_error"}, status=status.HTTP_400_BAD_REQUEST)
+
+    def update(self, request, *args, **kwargs):
+        try:
+            return super().update(request, *args, **kwargs)
+        except InsufficientStockError as exc:
+            return Response({"detail": str(exc), "code": "validation_error"}, status=status.HTTP_400_BAD_REQUEST)
+
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
         if obj.status not in (OrderStatus.DRAFT, OrderStatus.CANCELLED):
@@ -676,98 +693,29 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         now = timezone.now()
-        lines = list(order.lines.select_related("product_packaging__product").all())
-        mass_by_product: defaultdict[int, Decimal] = defaultdict(Decimal)
-        for line in lines:
-            packaging = line.product_packaging
-            line_mass = (
-                Decimal(str(line.quantity)) * Decimal(str(packaging.net_mass_kg)) * Decimal("1000")
-            )
-            mass_by_product[packaging.product_id] += line_mass
-
-        products_locked: dict[int, Product] = {
-            pid: Product.objects.select_for_update().get(pk=pid)
-            for pid in sorted(mass_by_product.keys())
-        }
-
-        for pid, need in mass_by_product.items():
-            prod = products_locked[pid]
-            available = prod.remaining_mass_grams or Decimal("0")
-            if available < need:
+        update_fields = ["status", "verified_at", "verified_by", "updated_by", "updated_at"]
+        if order.stock_committed_at is None:
+            # Legacy order created before stock was reserved on creation: deduct now.
+            try:
+                commit_sales_order_lines(
+                    order,
+                    order.lines.select_related("product_packaging__product"),
+                    request.user,
+                    now=now,
+                )
+            except InsufficientStockError as exc:
+                transaction.set_rollback(True)
                 return Response(
-                    {
-                        "detail": (
-                            f"Stok utama tidak cukup untuk varian «{prod.variant_name}»: "
-                            f"butuh {need} g, tersedia {available} g."
-                        ),
-                        "code": "validation_error",
-                    },
+                    {"detail": str(exc), "code": "validation_error"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-
-        tepung_out_by_product: defaultdict[int, Decimal] = defaultdict(Decimal)
-        line_tepung: dict[int, Decimal] = {}
-        for line in lines:
-            packaging = line.product_packaging
-            line_mass = (
-                Decimal(str(line.quantity)) * Decimal(str(packaging.net_mass_kg)) * Decimal("1000")
-            )
-            prod = products_locked[packaging.product_id]
-            share = tepung_mass_for_movement(
-                prod,
-                movement_type=StockMovementType.OUT,
-                total_mass_grams=line_mass,
-                component="",
-            )
-            share = min(
-                share,
-                (prod.tepung_mass_grams or Decimal("0")) - tepung_out_by_product[prod.pk],
-            )
-            line_tepung[line.pk] = share
-            tepung_out_by_product[prod.pk] += share
-
-        for pid, need in mass_by_product.items():
-            prod = products_locked[pid]
-            prod.remaining_mass_grams = (prod.remaining_mass_grams or Decimal("0")) - need
-            prod.tepung_mass_grams = (prod.tepung_mass_grams or Decimal("0")) - tepung_out_by_product[pid]
-            prod.updated_by = request.user
-            prod.save(
-                update_fields=["remaining_mass_grams", "tepung_mass_grams", "updated_by", "updated_at"]
-            )
-
-        for line in lines:
-            packaging = line.product_packaging
-            line_mass = (
-                Decimal(str(line.quantity)) * Decimal(str(packaging.net_mass_kg)) * Decimal("1000")
-            )
-            prod = products_locked[packaging.product_id]
-            avg_cost_per_kg = Decimal(str(prod.avg_cost_per_kg_idr or 0))
-            cogs = int(
-                (line_mass * avg_cost_per_kg / Decimal("1000")).quantize(
-                    Decimal("1"), rounding=ROUND_HALF_UP
-                )
-            )
-            line.cogs_material_idr = cogs
-            line.updated_by = request.user
-            line.save(update_fields=["cogs_material_idr", "updated_by", "updated_at"])
-            ProductStockMovement.objects.create(
-                product=packaging.product,
-                product_packaging=packaging,
-                movement_type=StockMovementType.OUT,
-                mass_grams=line_mass,
-                bonus_mass_grams=Decimal("0"),
-                unit_cost_per_kg_idr=avg_cost_per_kg,
-                tepung_mass_grams=line_tepung[line.pk],
-                note=f"PENGIRIMAN PENJUALAN {order.order_code}",
-                movement_at=now,
-                created_by=request.user,
-                updated_by=request.user,
-            )
+            order.stock_committed_at = now
+            update_fields.append("stock_committed_at")
         order.status = OrderStatus.VERIFIED
         order.verified_at = now
         order.verified_by = request.user
         order.updated_by = request.user
-        order.save(update_fields=["status", "verified_at", "verified_by", "updated_by", "updated_at"])
+        order.save(update_fields=update_fields)
         return Response(SalesOrderSerializer(order, context={"request": request}).data, status=status.HTTP_200_OK)
 
     @action(
@@ -825,6 +773,8 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
                 {"detail": "Order sudah dibatalkan.", "code": "validation_error"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if order.stock_committed_at is not None:
+            release_sales_order_stock(order, request.user, note_prefix="BATAL PENJUALAN")
         order.status = OrderStatus.CANCELLED
         order.updated_by = request.user
         order.save(update_fields=["status", "updated_by", "updated_at"])

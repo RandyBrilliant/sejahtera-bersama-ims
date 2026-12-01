@@ -93,6 +93,7 @@ class IngredientStockMovementFilter(filters.FilterSet):
         model = IngredientStockMovement
         fields = {
             "ingredient_inventory": ["exact"],
+            "purchase_in_order": ["exact"],
             "movement_type": ["exact"],
             "created_by": ["exact"],
             "movement_at": ["exact"],
@@ -109,6 +110,7 @@ class ProductStockMovementFilter(filters.FilterSet):
             "product": ["exact"],
             "product_packaging": ["exact"],
             "product_packaging__product": ["exact"],
+            "sales_order": ["exact"],
             "movement_type": ["exact"],
             "created_by": ["exact"],
             "movement_at": ["exact"],

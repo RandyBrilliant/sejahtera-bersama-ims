@@ -114,6 +114,8 @@ export type SalesOrder = {
   /** Packing checklist: set when gudang has prepared the goods. */
   prepared_at: string | null
   prepared_by: AuditUserMini | null
+  /** Kapan barang dikeluarkan dari stok utama (saat order dibuat; null = order lama, keluar saat verifikasi). */
+  stock_committed_at: string | null
   notes: string
   lines: SalesOrderLine[]
   created_at: string
