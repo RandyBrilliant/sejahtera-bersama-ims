@@ -280,7 +280,7 @@ class PurchaseInOrderSerializer(serializers.ModelSerializer):
         validated_data["status"] = OrderStatus.AWAITING_PAYMENT
         if not validated_data.get("invoice_date"):
             validated_data["invoice_date"] = timezone.localdate() + timedelta(days=1)
-        validated_data["order_code"] = next_order_code(PurchaseInOrder, "PI")
+        validated_data["order_code"] = next_order_code(PurchaseInOrder, "PI", validated_data["invoice_date"])
         if not (validated_data.get("invoice_number") or "").strip():
             validated_data["invoice_number"] = f"INV-{validated_data['order_code']}"
         order = PurchaseInOrder.objects.create(
@@ -550,7 +550,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
         validated_data["tax_amount_idr"] = 0
         if not validated_data.get("invoice_date"):
             validated_data["invoice_date"] = _invoice_date_h_plus_one()
-        validated_data["order_code"] = next_order_code(SalesOrder, "SO")
+        validated_data["order_code"] = next_order_code(SalesOrder, "SO", validated_data["invoice_date"])
         if not (validated_data.get("invoice_number") or "").strip():
             validated_data["invoice_number"] = _default_invoice_number(validated_data["order_code"])
         order = SalesOrder.objects.create(

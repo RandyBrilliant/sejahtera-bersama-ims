@@ -3,7 +3,17 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Sum, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    ExpressionWrapper,
+    F,
+    IntegerField,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, Coalesce
 from django.http import FileResponse
 from django.utils import timezone
@@ -42,6 +52,7 @@ from .envelope_pdf import build_sales_order_envelope_pdf
 from .filters import (
     CustomerFilter,
     CustomerProductPriceFilter,
+    OrderListOrderingFilter,
     PurchaseInOrderFilter,
     SalesOrderFilter,
 )
@@ -104,6 +115,22 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         return Customer.objects.select_related("wilayah", "created_by", "updated_by")
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        term = (self.request.query_params.get("search") or "").strip()
+        ordering = (self.request.query_params.get("ordering") or "name").strip()
+        if term and ordering == "name":
+            # Search-as-you-type: names starting with the typed text first, then other matches.
+            queryset = queryset.annotate(
+                name_match_rank=Case(
+                    When(name__istartswith=term, then=Value(0)),
+                    When(name__icontains=term, then=Value(1)),
+                    default=Value(2),
+                    output_field=IntegerField(),
+                )
+            ).order_by("name_match_rank", "name", "id")
+        return queryset
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user, updated_by=self.request.user)
@@ -168,10 +195,10 @@ class PurchaseInOrderViewSet(viewsets.ModelViewSet):
     permission_classes = [PurchaseInOrderAccess]
     pagination_class = StandardResultsSetPagination
     filterset_class = PurchaseInOrderFilter
-    filter_backends = [DjangoFilterBackend, PhraseSearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, PhraseSearchFilter, OrderListOrderingFilter]
     search_fields = ["order_code", "invoice_number", "notes"]
-    ordering_fields = ["created_at", "order_code", "invoice_number", "status", "total_idr"]
-    ordering = ["-created_at"]
+    ordering_fields = ["created_at", "invoice_date", "order_code", "invoice_number", "status", "total_idr"]
+    ordering = ["-invoice_date"]
 
     def get_queryset(self):
         return PurchaseInOrder.objects.select_related(
@@ -538,10 +565,11 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
     permission_classes = [SalesOrderAccess]
     pagination_class = StandardResultsSetPagination
     filterset_class = SalesOrderFilter
-    filter_backends = [DjangoFilterBackend, PhraseSearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, PhraseSearchFilter, OrderListOrderingFilter]
     search_fields = ["order_code", "invoice_number", "notes", "customer__name"]
     ordering_fields = [
         "created_at",
+        "invoice_date",
         "order_code",
         "invoice_number",
         "customer__name",
@@ -549,7 +577,7 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
         "total_idr",
         "payment_proof_uploaded_at",
     ]
-    ordering = ["-created_at"]
+    ordering = ["-invoice_date"]
 
     def get_queryset(self):
         return SalesOrder.objects.select_related(

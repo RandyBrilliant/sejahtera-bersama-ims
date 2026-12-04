@@ -1,4 +1,5 @@
 from django_filters import rest_framework as filters
+from rest_framework.filters import OrderingFilter
 
 from .models import Customer, CustomerProductPrice, PurchaseInOrder, SalesOrder
 
@@ -64,3 +65,14 @@ class SalesOrderFilter(filters.FilterSet):
             "invoice_number": ["icontains"],
             "created_by": ["exact"],
         }
+
+
+class OrderListOrderingFilter(OrderingFilter):
+    """Orders sharing the sorted value (e.g. the same transaction date) stay newest-created first."""
+
+    def get_ordering(self, request, queryset, view):
+        ordering = list(super().get_ordering(request, queryset, view) or [])
+        for tie_break in ("-created_at", "-id"):
+            if tie_break.lstrip("-") not in {f.lstrip("-") for f in ordering}:
+                ordering.append(tie_break)
+        return ordering

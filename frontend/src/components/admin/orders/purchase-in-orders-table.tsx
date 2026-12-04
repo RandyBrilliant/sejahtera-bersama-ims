@@ -57,7 +57,7 @@ import { OrderNumberCell } from '@/components/admin/orders/order-number'
 const PAGE_SIZES = TABLE_PAGE_SIZES
 
 function fmtShort(iso: string) {
-  const d = new Date(iso)
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00:00` : iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleDateString('id-ID', { dateStyle: 'medium' })
 }
@@ -71,7 +71,7 @@ export function PurchaseInOrdersTable() {
   const [params, setParams] = useState<PurchaseInOrdersListParams>({
     page: 1,
     page_size: DEFAULT_TABLE_PAGE_SIZE,
-    ordering: '-created_at',
+    ordering: '-invoice_date',
   })
   const [searchInput, setSearchInput] = useDebouncedSearch(setParams)
   const [startDate, setStartDate] = useState('')
@@ -95,7 +95,7 @@ export function PurchaseInOrdersTable() {
 
   const { sortHeader } = useTableSorting({
     ordering: params.ordering,
-    defaultOrdering: '-created_at',
+    defaultOrdering: '-invoice_date',
     onOrderingChange,
   })
 
@@ -140,11 +140,11 @@ export function PurchaseInOrdersTable() {
         ),
       },
       {
-        accessorKey: 'created_at',
-        header: () => sortHeader('Tanggal', 'created_at', { preferDesc: true }),
+        accessorKey: 'invoice_date',
+        header: () => sortHeader('Tgl. transaksi', 'invoice_date', { preferDesc: true }),
         cell: ({ row }) => (
           <span className="text-on-surface-variant text-sm whitespace-nowrap">
-            {fmtShort(row.original.created_at)}
+            {fmtShort(row.original.invoice_date ?? row.original.created_at)}
           </span>
         ),
       },

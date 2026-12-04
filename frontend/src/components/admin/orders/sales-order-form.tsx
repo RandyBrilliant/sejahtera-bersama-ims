@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { ChevronDown, Minus, Plus, Search, Trash2 } from 'lucide-react'
 import { PageBackLink } from '@/components/navigation/page-back-link'
 
@@ -14,7 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RegionalPhoneInput } from '@/components/ui/regional-phone-input'
@@ -55,7 +54,7 @@ import {
 import { canEditOrderLines } from '@/constants/order-status'
 import { PACKAGING_TYPE_LABEL, PACKAGING_TYPES } from '@/constants/packaging-types'
 import type { PackagingType, ProductPackaging } from '@/types/inventory'
-import type { SalesOrder, SalesOrderLineInput } from '@/types/purchase'
+import type { Customer, SalesOrder, SalesOrderLineInput } from '@/types/purchase'
 
 const listParams = { page: 1, page_size: 500 } as const
 
@@ -73,12 +72,10 @@ function isoTomorrowLocal(): string {
   return `${yyyy}-${mm}-${dd}`
 }
 
-/** Daily stem matching backend `next_order_code`: SO-20260725 */
-function salesOrderCodeStem(d = new Date()): string {
-  const yyyy = d.getFullYear()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `SO-${yyyy}${mm}${dd}`
+/** Stem matching backend `next_order_code` for the transaction date (YYYY-MM-DD): SO-20260725 */
+function salesOrderCodeStem(invoiceDate: string): string {
+  const ymd = /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) ? invoiceDate : isoTomorrowLocal()
+  return `SO-${ymd.replaceAll('-', '')}`
 }
 
 /** Next sequential code for the day: SO-20260725-0001 */
@@ -90,6 +87,24 @@ function nextSalesOrderCode(existingCodes: string[], stem: string): string {
     if (Number.isFinite(seq) && seq > max) max = seq
   }
   return `${stem}-${String(max + 1).padStart(4, '0')}`
+}
+
+/** Customers matching `term` (name, phone, address, wilayah), names starting with it first. */
+function rankCustomerMatches(customers: Customer[], term: string): Customer[] {
+  const q = term.trim().toUpperCase()
+  if (!q) return customers
+  const rank = (c: Customer): number => {
+    const name = c.name.toUpperCase()
+    if (name.startsWith(q)) return 0
+    if (name.includes(q)) return 1
+    const other = [c.phone, c.address, c.notes, c.wilayah_name ?? ''].join(' ').toUpperCase()
+    return other.includes(q) ? 2 : -1
+  }
+  return customers
+    .map((c) => ({ c, r: rank(c) }))
+    .filter((x) => x.r >= 0)
+    .sort((a, b) => a.r - b.r)
+    .map((x) => x.c)
 }
 
 /** Cart line. One kemasan may appear on several lines, each with its own jenis. */
@@ -213,29 +228,30 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
   const lockNotaDetails = mode === 'edit' && isSalesStaff
 
   const [customerSearch, setCustomerSearch] = useState('')
-  const debouncedCustomerSearch = useDebouncedValue(customerSearch.trim())
+  /** Result list under the customer field; open while the field is focused. */
+  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false)
+  /** Name of the customer picked in this form (shown before the customer detail loads). */
+  const [pickedCustomerName, setPickedCustomerName] = useState<string | null>(null)
+  const customerSearchInputRef = useRef<HTMLInputElement>(null)
+  const debouncedCustomerSearch = useDebouncedValue(customerSearch.trim(), 200)
   const customersQuery = useCustomersQuery({
     page: 1,
     page_size: CUSTOMER_PICKER_PAGE_SIZE,
     is_active: true,
     ordering: 'name',
-    search: debouncedCustomerSearch || undefined,
+    search: (customerDropdownOpen && debouncedCustomerSearch) || undefined,
   })
   const wilayahQuery = useWilayahQuery({ page: 1, page_size: 200, ordering: 'name' })
   const packagingQuery = useProductPackagingListQuery(listParams)
 
-  const soCodeStem = useMemo(() => salesOrderCodeStem(), [])
-  const todayOrdersQuery = useSalesOrdersQuery(
-    { page: 1, page_size: 100, search: soCodeStem, ordering: '-order_code' },
-    mode === 'create'
-  )
-  const previewInvoiceNumber = useMemo(() => {
-    const codes = (todayOrdersQuery.data?.results ?? []).map((o) => o.order_code)
-    return nextSalesOrderCode(codes, soCodeStem)
-  }, [todayOrdersQuery.data?.results, soCodeStem])
 
   const customers = useMemo(() => customersQuery.data?.results ?? [], [customersQuery.data?.results])
   const customersHasMore = (customersQuery.data?.count ?? 0) > customers.length
+  /** Filter the loaded customers on every keystroke so results update instantly. */
+  const visibleCustomers = useMemo(
+    () => (customerDropdownOpen ? rankCustomerMatches(customers, customerSearch) : customers),
+    [customers, customerSearch, customerDropdownOpen]
+  )
   const packagingRows = useMemo(
     () => packagingQuery.data?.results ?? [],
     [packagingQuery.data?.results]
@@ -259,11 +275,23 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
     customerInList ?? (customerDetailQuery.data?.id === customerId ? customerDetailQuery.data : undefined)
   const selectedCustomerName =
     selectedCustomer?.name ??
+    pickedCustomerName ??
     (initial && initial.customer === customerId ? initial.customer_name : undefined)
   const [invoiceNumber, setInvoiceNumber] = useState(() => initial?.invoice_number ?? '')
   const [invoiceDate, setInvoiceDate] = useState(() =>
     initial?.invoice_date ? initial.invoice_date.slice(0, 10) : isoTomorrowLocal()
   )
+
+  // The SO number follows the transaction date, so preview the next number for that date.
+  const soCodeStem = salesOrderCodeStem(invoiceDate)
+  const sameDayOrdersQuery = useSalesOrdersQuery(
+    { page: 1, page_size: 100, search: soCodeStem, ordering: '-order_code' },
+    mode === 'create'
+  )
+  const previewInvoiceNumber = useMemo(() => {
+    const codes = (sameDayOrdersQuery.data?.results ?? []).map((o) => o.order_code)
+    return nextSalesOrderCode(codes, soCodeStem)
+  }, [sameDayOrdersQuery.data?.results, soCodeStem])
   const [notes, setNotes] = useState(() =>
     initial?.notes != null ? initial.notes.toUpperCase() : ''
   )
@@ -276,7 +304,6 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
   const [variantFilter, setVariantFilter] = useState<string>('__all')
   const [fakturOpen, setFakturOpen] = useState(false)
 
-  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false)
   const [customerModalOpen, setCustomerModalOpen] = useState(false)
   const [newCustomerName, setNewCustomerName] = useState('')
   const [newCustomerPhone, setNewCustomerPhone] = useState('')
@@ -472,7 +499,8 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
         is_active: true,
       })
       setCustomerId(created.id)
-      setCustomerSearch(created.name)
+      setPickedCustomerName(created.name)
+      setCustomerSearch('')
       setCustomerDropdownOpen(false)
       setCustomerModalOpen(false)
       setNewCustomerName('')
@@ -688,48 +716,70 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                 </>
               ) : (
                 <>
-              <DropdownMenu open={customerDropdownOpen} onOpenChange={setCustomerDropdownOpen}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="border-outline-variant w-full justify-between font-normal"
-                    disabled={pending || customersQuery.isLoading}
+              <div className="relative">
+                <Input
+                  ref={customerSearchInputRef}
+                  id="so-customer-search"
+                  role="combobox"
+                  aria-expanded={customerDropdownOpen}
+                  aria-controls="so-customer-results"
+                  autoComplete="off"
+                  value={customerDropdownOpen ? customerSearch : (selectedCustomerName ?? '')}
+                  placeholder={
+                    customerDropdownOpen && selectedCustomerName
+                      ? selectedCustomerName
+                      : 'Ketik nama pelanggan…'
+                  }
+                  onFocus={() => {
+                    setCustomerSearch('')
+                    setCustomerDropdownOpen(true)
+                  }}
+                  onBlur={() => setCustomerDropdownOpen(false)}
+                  onChange={(e) => {
+                    setCustomerSearch(e.target.value)
+                    setCustomerDropdownOpen(true)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.currentTarget.blur()
+                    } else if (e.key === 'Enter') {
+                      // Enter picks the top result instead of submitting the order.
+                      e.preventDefault()
+                      const first = visibleCustomers[0]
+                      if (customerDropdownOpen && first) {
+                        setCustomerId(first.id)
+                        setPickedCustomerName(first.name)
+                        e.currentTarget.blur()
+                      }
+                    }
+                  }}
+                  disabled={pending}
+                  className="border-outline-variant"
+                />
+                {customerDropdownOpen ? (
+                  <div
+                    id="so-customer-results"
+                    role="listbox"
+                    // Keep focus in the field so clicking a result does not close the list first.
+                    onMouseDown={(e) => e.preventDefault()}
+                    className="border-outline-variant bg-surface-container-lowest absolute inset-x-0 top-full z-50 mt-1 grid gap-2 rounded-md border p-2 shadow-md"
                   >
-                    <span className="truncate text-left">
-                      {selectedCustomerName ?? (customerId !== '' ? 'Memuat…' : 'Pilih pelanggan…')}
-                    </span>
-                    <span className="text-on-surface-variant text-xs">Cari</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="start"
-                  sideOffset={6}
-                  className="border-outline-variant bg-surface-container-lowest w-[min(28rem,calc(100vw-2rem))] p-2"
-                >
-                  <div className="grid gap-2">
-                    <Input
-                      id="so-customer-search"
-                      value={customerSearch}
-                      autoComplete="off"
-                      onChange={(e) => setCustomerSearch(e.target.value)}
-                      placeholder="Cari pelanggan…"
-                      className="border-outline-variant"
-                    />
-                    <div className="border-outline-variant max-h-56 overflow-auto rounded-md border">
+                    <div className="border-outline-variant max-h-64 overflow-auto rounded-md border">
                       {customersQuery.isLoading ? (
                         <div className="text-on-surface-variant p-3 text-sm">Memuat pelanggan…</div>
-                      ) : customers.length === 0 ? (
+                      ) : visibleCustomers.length === 0 ? (
                         <div className="text-on-surface-variant p-3 text-sm">
-                          Pelanggan tidak ditemukan.
+                          {customersQuery.isFetching ? 'Mencari…' : 'Pelanggan tidak ditemukan.'}
                         </div>
                       ) : (
-                        customers.map((c) => {
+                        visibleCustomers.map((c) => {
                           const selected = customerId === c.id
                           return (
                             <button
                               key={c.id}
                               type="button"
+                              role="option"
+                              aria-selected={selected}
                               className={cn(
                                 'w-full border-b px-3 py-2 text-left text-sm last:border-b-0',
                                 selected
@@ -738,8 +788,8 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                               )}
                               onClick={() => {
                                 setCustomerId(c.id)
-                                setCustomerSearch(c.name)
-                                setCustomerDropdownOpen(false)
+                                setPickedCustomerName(c.name)
+                                customerSearchInputRef.current?.blur()
                               }}
                               disabled={pending}
                             >
@@ -756,8 +806,8 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                     </div>
                     {customersHasMore ? (
                       <p className="text-on-surface-variant px-1 text-[11px]">
-                        Menampilkan {customers.length} dari {customersQuery.data?.count} pelanggan —
-                        ketik nama untuk mencari.
+                        Menampilkan sebagian dari {customersQuery.data?.count} pelanggan — ketik nama
+                        untuk mencari.
                       </p>
                     ) : null}
                     <Button
@@ -765,7 +815,7 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                       variant="outline"
                       size="sm"
                       onClick={() => {
-                        setCustomerDropdownOpen(false)
+                        customerSearchInputRef.current?.blur()
                         setCustomerModalOpen(true)
                       }}
                       disabled={pending}
@@ -774,8 +824,8 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                       + Tambah pelanggan baru
                     </Button>
                   </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                ) : null}
+              </div>
               {selectedCustomer ? (
                 <p className="text-on-surface-variant truncate text-xs">
                   {[selectedCustomer.wilayah_name, selectedCustomer.phone]

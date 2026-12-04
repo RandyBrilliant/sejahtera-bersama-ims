@@ -1,12 +1,16 @@
+from datetime import date
 from decimal import Decimal
 
 from django.utils import timezone
 
 
-def next_order_code(model_class, prefix: str) -> str:
-    """Sequential daily code: PI-20260424-0001 / SO-20260424-0001."""
-    day = timezone.now().strftime("%Y%m%d")
-    stem = f"{prefix}-{day}"
+def next_order_code(model_class, prefix: str, day: date | None = None) -> str:
+    """Sequential code per transaction day: PI-20260424-0001 / SO-20260424-0001.
+
+    `day` is the order's transaction (invoice) date; the sequence continues per date,
+    so an order dated 13 Dec created early takes -0001 and the next 13 Dec order -0002.
+    """
+    stem = f"{prefix}-{(day or timezone.localdate()).strftime('%Y%m%d')}"
     last = (
         model_class.objects.filter(order_code__startswith=stem)
         .order_by("-order_code")

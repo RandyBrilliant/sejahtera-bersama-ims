@@ -672,3 +672,78 @@ class PreprintedReceiptLayoutTests(TestCase):
         # Condensed horizontally so it keeps the full 12pt height.
         self.assertIn("/F1 12 Tf", qty_codes[0])
         self.assertIn("44 Tz", qty_codes[0])
+
+
+class OrderCodeFollowsTransactionDateTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            "admin_date", full_name="Admin", role=UserRole.ADMIN, password="pass"
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        self.product = Product.objects.create(
+            name="Bawang Goreng",
+            variant_name="Original",
+            price_per_kg_idr=100000,
+            remaining_mass_grams=Decimal("100000"),
+            avg_cost_per_kg_idr=Decimal("60000"),
+        )
+        self.pkg = ProductPackaging.objects.create(
+            product=self.product, label="250g", net_mass_kg=Decimal("0.25")
+        )
+        self.customer = Customer.objects.create(name="Toko C", address="Jl. C")
+
+    def _create(self, invoice_date):
+        resp = self.client.post(
+            "/api/purchase/sales-orders/",
+            {
+                "customer": self.customer.pk,
+                "invoice_date": invoice_date,
+                "lines": [{"product_packaging": self.pkg.pk, "quantity": "1"}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        return resp.data
+
+    def test_code_uses_invoice_date_and_continues_sequence(self):
+        first = self._create("2026-12-13")
+        self.assertEqual(first["order_code"], "SO-20261213-0001")
+        self.assertEqual(first["invoice_number"], "SO-20261213-0001")
+        other_day = self._create("2026-12-05")
+        self.assertEqual(other_day["order_code"], "SO-20261205-0001")
+        second = self._create("2026-12-13")
+        self.assertEqual(second["order_code"], "SO-20261213-0002")
+
+    def test_list_sorted_by_transaction_date(self):
+        later = self._create("2026-12-13")
+        earlier = self._create("2026-12-05")
+        resp = self.client.get("/api/purchase/sales-orders/")
+        codes = [row["order_code"] for row in resp.data["results"]]
+        self.assertEqual(codes, [later["order_code"], earlier["order_code"]])
+        asc = self.client.get("/api/purchase/sales-orders/?ordering=invoice_date")
+        self.assertEqual(
+            [row["order_code"] for row in asc.data["results"]],
+            [earlier["order_code"], later["order_code"]],
+        )
+
+
+class CustomerSearchRankingTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            "admin_cust", full_name="Admin", role=UserRole.ADMIN, password="pass"
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        for name, address in [
+            ("ABADI JAYA", "JL. MAWAR"),
+            ("TOKO BUDI", "JL. MELATI"),
+            ("BERKAH", "JL. ANGGREK"),
+            ("CAHAYA", "JL. BANDUNG"),
+        ]:
+            Customer.objects.create(name=name, address=address)
+
+    def test_names_starting_with_term_come_first(self):
+        resp = self.client.get("/api/purchase/customers/?search=b&ordering=name")
+        names = [row["name"] for row in resp.data["results"]]
+        self.assertEqual(names, ["BERKAH", "ABADI JAYA", "TOKO BUDI", "CAHAYA"])
