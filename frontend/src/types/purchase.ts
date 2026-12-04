@@ -100,6 +100,7 @@ export type SalesOrder = {
   customer: number
   customer_name: string
   customer_wilayah_name: string | null
+  customer_address: string
   status: OrderStatus
   invoice_number: string
   invoice_date: string | null

@@ -704,8 +704,8 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                     {selectedCustomerName ?? (customerId !== '' ? 'Memuat…' : '—')}
                   </div>
                   {selectedCustomer ? (
-                    <p className="text-on-surface-variant truncate text-xs">
-                      {[selectedCustomer.wilayah_name, selectedCustomer.phone]
+                    <p className="text-on-surface-variant line-clamp-2 text-xs">
+                      {[selectedCustomer.address, selectedCustomer.wilayah_name, selectedCustomer.phone]
                         .filter(Boolean)
                         .join(' · ') || 'Tanpa detail'}
                     </p>
@@ -827,8 +827,8 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                 ) : null}
               </div>
               {selectedCustomer ? (
-                <p className="text-on-surface-variant truncate text-xs">
-                  {[selectedCustomer.wilayah_name, selectedCustomer.phone]
+                <p className="text-on-surface-variant line-clamp-2 text-xs">
+                  {[selectedCustomer.address, selectedCustomer.wilayah_name, selectedCustomer.phone]
                     .filter(Boolean)
                     .join(' · ') || 'Tanpa detail'}
                 </p>

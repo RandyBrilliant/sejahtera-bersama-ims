@@ -447,6 +447,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
     customer_wilayah_name = serializers.CharField(
         source="customer.wilayah.name", read_only=True, allow_null=True
     )
+    customer_address = serializers.CharField(source="customer.address", read_only=True)
     lines = SalesOrderLineSerializer(many=True)
     payment_proof = SignedMediaUrlField(read_only=True)
 
@@ -458,6 +459,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             "customer",
             "customer_name",
             "customer_wilayah_name",
+            "customer_address",
             "status",
             "invoice_number",
             "invoice_date",
@@ -484,6 +486,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             "order_code",
             "customer_name",
             "customer_wilayah_name",
+            "customer_address",
             "status",
             "due_date",
             "subtotal_idr",

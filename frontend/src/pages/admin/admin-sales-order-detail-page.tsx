@@ -229,6 +229,10 @@ export function AdminSalesOrderDetailPage() {
             <p className="text-on-surface-variant font-mono text-xs">Kode order: {order.order_code}</p>
           ) : null}
           <p className="text-on-surface mt-1 text-lg font-semibold">{order.customer_name}</p>
+          <p className="text-on-surface-variant text-sm">
+            {[order.customer_address, order.customer_wilayah_name].filter(Boolean).join(' · ') ||
+              'Alamat belum diisi'}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {canEdit && !isFinanceReadOnly ? (

@@ -202,8 +202,13 @@ export function SalesOrdersTable() {
         cell: ({ row }) => (
           <div className="flex min-w-0 flex-col">
             <span className="truncate font-medium">{row.original.customer_name}</span>
-            <span className="text-on-surface-variant truncate text-xs">
-              {row.original.customer_wilayah_name ?? '—'}
+            <span
+              className="text-on-surface-variant max-w-64 truncate text-xs"
+              title={row.original.customer_address || undefined}
+            >
+              {[row.original.customer_wilayah_name, row.original.customer_address]
+                .filter(Boolean)
+                .join(' · ') || '—'}
             </span>
           </div>
         ),

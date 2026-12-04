@@ -49,6 +49,9 @@ export function WarehouseSalesOrderPackingDetail({ order }: Props) {
             </span>
           ) : null}
         </p>
+        {order.customer_address ? (
+          <p className="text-on-surface-variant text-sm">{order.customer_address}</p>
+        ) : null}
         <p className="text-on-surface-variant mt-1 text-sm">
           Packing: jenis produk, kemasan, dan total berat. 1 ons = 0,1 kg.
         </p>
