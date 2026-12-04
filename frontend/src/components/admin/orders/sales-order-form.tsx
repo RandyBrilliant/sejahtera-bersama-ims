@@ -522,12 +522,10 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
     }
 
     const body = lockNotaDetails
-      ? { lines: payloadLines }
+      ? { invoice_number: invoiceNumber.trim() || undefined, lines: payloadLines }
       : {
           customer: customerId as number,
-          invoice_number: isSalesStaff
-            ? undefined
-            : invoiceNumber.trim() || undefined,
+          invoice_number: invoiceNumber.trim() || undefined,
           invoice_date: invoiceDate || null,
           notes: notes.trim().toUpperCase(),
           lines: payloadLines,
@@ -537,9 +535,7 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
       if (mode === 'create') {
         const o = await createMut.mutateAsync({
           customer: customerId as number,
-          invoice_number: isSalesStaff
-            ? undefined
-            : invoiceNumber.trim() || undefined,
+          invoice_number: invoiceNumber.trim() || undefined,
           invoice_date: invoiceDate || null,
           notes: notes.trim().toUpperCase(),
           lines: payloadLines,
@@ -687,7 +683,7 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                     </p>
                   ) : null}
                   <p className="text-on-surface-variant text-[11px]">
-                    Detail nota tidak dapat diubah. Anda hanya dapat mengubah item pesanan.
+                    Detail nota tidak dapat diubah. Anda hanya dapat mengubah item pesanan dan nomor faktur.
                   </p>
                 </>
               ) : (
@@ -973,8 +969,17 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
               {lockNotaDetails ? (
                 <div className="grid gap-2 text-sm">
                   <div>
-                    <p className="text-on-surface-variant text-xs">Nomor faktur</p>
-                    <p className="text-on-surface font-medium">{invoiceNumber || '—'}</p>
+                    <Label htmlFor="so-inv" className="text-on-surface-variant text-xs font-normal">
+                      Nomor faktur
+                    </Label>
+                    <Input
+                      id="so-inv"
+                      value={invoiceNumber}
+                      onChange={(e) => setInvoiceNumber(e.target.value)}
+                      disabled={pending}
+                      className="border-outline-variant mt-1 h-9 font-mono"
+                      placeholder={"Nomor faktur"}
+                    />
                   </div>
                   <div>
                     <p className="text-on-surface-variant text-xs">Tanggal faktur</p>
@@ -1009,12 +1014,17 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
                 <div className="grid gap-2 text-sm">
                   <p className="text-on-surface text-sm font-medium">Detail faktur</p>
                   <div>
-                    <p className="text-on-surface-variant text-xs">Nomor faktur</p>
-                    <p className="text-on-surface font-medium font-mono">
-                      {mode === 'create'
-                        ? previewInvoiceNumber
-                        : invoiceNumber || '—'}
-                    </p>
+                    <Label htmlFor="so-inv" className="text-on-surface-variant text-xs font-normal">
+                      Nomor faktur
+                    </Label>
+                    <Input
+                      id="so-inv"
+                      value={invoiceNumber}
+                      onChange={(e) => setInvoiceNumber(e.target.value)}
+                      disabled={pending}
+                      className="border-outline-variant mt-1 h-9 font-mono"
+                      placeholder={`Otomatis ${previewInvoiceNumber}`}
+                    />
                   </div>
                   <div>
                     <p className="text-on-surface-variant text-xs">Tanggal faktur</p>

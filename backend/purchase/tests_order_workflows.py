@@ -170,6 +170,16 @@ class SalesCancelVerifyTests(TestCase):
         resp = self.client.post(f"/api/purchase/sales-orders/{self.order.pk}/cancel/")
         self.assertEqual(resp.status_code, 403)
 
+    def test_sales_staff_can_edit_invoice_number_only(self):
+        self.client.force_authenticate(self.sales)
+        url = f"/api/purchase/sales-orders/{self.order.pk}/"
+        ok = self.client.patch(url, {"invoice_number": "FAKTUR-123"}, format="json")
+        self.assertEqual(ok.status_code, 200, ok.content)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.invoice_number, "FAKTUR-123")
+        blocked = self.client.patch(url, {"notes": "X"}, format="json")
+        self.assertEqual(blocked.status_code, 400)
+
     def test_admin_can_cancel_unverified(self):
         self.client.force_authenticate(self.admin)
         resp = self.client.post(f"/api/purchase/sales-orders/{self.order.pk}/cancel/")

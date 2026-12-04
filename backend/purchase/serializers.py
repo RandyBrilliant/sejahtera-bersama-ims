@@ -598,7 +598,7 @@ class SalesOrderSerializer(serializers.ModelSerializer):
             user = request.user if request and request.user.is_authenticated else None
         lines_data = validated_data.pop("lines", None)
 
-        # Sales staff may only change line items — not nota / customer header fields.
+        # Sales staff may change line items and the invoice number — not other nota / customer fields.
         is_sales = (
             user
             and getattr(user, "role", None) == UserRole.SALES_STAFF
@@ -607,17 +607,22 @@ class SalesOrderSerializer(serializers.ModelSerializer):
         if is_sales:
             blocked = [
                 field
-                for field in ("customer", "invoice_number", "invoice_date", "notes", "due_date")
+                for field in ("customer", "invoice_date", "notes", "due_date")
                 if field in validated_data
             ]
             if blocked:
                 raise serializers.ValidationError(
                     {
-                        field: ["Staf penjualan tidak dapat mengubah detail nota. Hanya item pesanan yang boleh diubah."]
+                        field: [
+                            "Staf penjualan tidak dapat mengubah detail nota. "
+                            "Hanya item pesanan dan nomor faktur yang boleh diubah."
+                        ]
                         for field in blocked
                     }
                 )
-            validated_data = {}
+            validated_data = {
+                key: value for key, value in validated_data.items() if key == "invoice_number"
+            }
 
         customer = validated_data.get("customer", instance.customer)
         validated_data.pop("status", None)
