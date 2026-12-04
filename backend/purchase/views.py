@@ -170,7 +170,7 @@ class PurchaseInOrderViewSet(viewsets.ModelViewSet):
     filterset_class = PurchaseInOrderFilter
     filter_backends = [DjangoFilterBackend, PhraseSearchFilter, OrderingFilter]
     search_fields = ["order_code", "invoice_number", "notes"]
-    ordering_fields = ["created_at", "order_code", "status", "total_idr"]
+    ordering_fields = ["created_at", "order_code", "invoice_number", "status", "total_idr"]
     ordering = ["-created_at"]
 
     def get_queryset(self):
@@ -543,6 +543,7 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
     ordering_fields = [
         "created_at",
         "order_code",
+        "invoice_number",
         "customer__name",
         "status",
         "total_idr",

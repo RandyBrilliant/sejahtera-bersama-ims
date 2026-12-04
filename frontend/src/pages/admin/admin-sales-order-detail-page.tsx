@@ -38,6 +38,7 @@ import {
 } from '@/lib/format-number-id'
 import { formatOneKemasanMass } from '@/lib/format-packaging-mass'
 import type { SalesOrderLine } from '@/types/purchase'
+import { orderDisplayNumber } from '@/lib/order-display-number'
 
 function fmtDt(iso: string | null | undefined) {
   if (!iso) return '—'
@@ -222,8 +223,11 @@ export function AdminSalesOrderDetailPage() {
         <div>
           <PageBackLink fallback={LIST_PATH}>← Daftar penjualan</PageBackLink>
           <h2 className="text-on-surface font-heading text-xl font-semibold tracking-tight">
-            {order.order_code}
+            {orderDisplayNumber(order)}
           </h2>
+          {orderDisplayNumber(order) !== order.order_code ? (
+            <p className="text-on-surface-variant font-mono text-xs">Kode order: {order.order_code}</p>
+          ) : null}
           <p className="text-on-surface mt-1 text-lg font-semibold">{order.customer_name}</p>
         </div>
         <div className="flex flex-wrap gap-2">

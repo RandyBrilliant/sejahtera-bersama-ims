@@ -70,6 +70,7 @@ import { resolveMediaUrl } from '@/lib/media-url'
 import { cn } from '@/lib/utils'
 import type { OrderStatus, SalesOrder, SalesOrdersListParams } from '@/types/purchase'
 import { DEFAULT_TABLE_PAGE_SIZE, TABLE_PAGE_SIZES } from '@/constants/table-pagination'
+import { OrderNumberCell } from '@/components/admin/orders/order-number'
 
 const PAGE_SIZES = TABLE_PAGE_SIZES
 
@@ -186,10 +187,13 @@ export function SalesOrdersTable() {
         ),
       },
       {
-        accessorKey: 'order_code',
-        header: () => sortHeader('Kode', 'order_code'),
+        accessorKey: 'invoice_number',
+        header: () => sortHeader('No. Faktur', 'invoice_number'),
         cell: ({ row }) => (
-          <span className="font-mono text-sm font-medium">{row.original.order_code}</span>
+          <OrderNumberCell
+            invoiceNumber={row.original.invoice_number}
+            orderCode={row.original.order_code}
+          />
         ),
       },
       {

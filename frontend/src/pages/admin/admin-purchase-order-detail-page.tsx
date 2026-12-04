@@ -27,6 +27,7 @@ import {
 import { alert } from '@/lib/alert'
 import { formatIdr } from '@/lib/format-idr'
 import { resolveMediaUrl } from '@/lib/media-url'
+import { orderDisplayNumber } from '@/lib/order-display-number'
 
 function fmtDt(iso: string | null | undefined) {
   if (!iso) return '—'
@@ -144,8 +145,11 @@ export function AdminPurchaseOrderDetailPage() {
         <div>
           <PageBackLink fallback={LIST_PATH}>← Daftar pembelian bahan</PageBackLink>
           <h2 className="text-on-surface font-heading text-xl font-semibold tracking-tight">
-            {order.order_code}
+            {orderDisplayNumber(order)}
           </h2>
+          {orderDisplayNumber(order) !== order.order_code ? (
+            <p className="text-on-surface-variant font-mono text-xs">Kode order: {order.order_code}</p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           {canEdit && !isFinanceReadOnly ? (

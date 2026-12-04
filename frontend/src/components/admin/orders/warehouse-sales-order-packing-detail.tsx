@@ -19,6 +19,7 @@ import {
 } from '@/lib/format-packaging-mass'
 import { formatSalesOrderLineMassKg } from '@/lib/format-number-id'
 import type { SalesOrder } from '@/types/purchase'
+import { orderDisplayNumber } from '@/lib/order-display-number'
 
 const LIST_PATH = '/admin/pesanan/penjualan'
 
@@ -34,8 +35,11 @@ export function WarehouseSalesOrderPackingDetail({ order }: Props) {
       <div>
         <PageBackLink fallback={LIST_PATH}>← Daftar penjualan</PageBackLink>
         <h2 className="text-on-surface font-heading text-xl font-semibold tracking-tight">
-          {order.order_code}
+          {orderDisplayNumber(order)}
         </h2>
+        {orderDisplayNumber(order) !== order.order_code ? (
+          <p className="text-on-surface-variant font-mono text-xs">Kode order: {order.order_code}</p>
+        ) : null}
         <p className="text-on-surface mt-1 text-lg font-semibold">
           {order.customer_name}
           {order.customer_wilayah_name ? (
