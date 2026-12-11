@@ -69,7 +69,7 @@ from .models import (
 from .receipt_pdf import build_sales_order_receipt_pdf
 from .sales_stock import (
     InsufficientStockError,
-    commit_sales_order_lines,
+    commit_uncommitted_sales_order,
     invalidate_inventory_summary_on_commit,
     release_sales_order_stock,
 )
@@ -723,23 +723,15 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
             )
         now = timezone.now()
         update_fields = ["status", "verified_at", "verified_by", "updated_by", "updated_at"]
-        if order.stock_committed_at is None:
+        try:
             # Legacy order created before stock was reserved on creation: deduct now.
-            try:
-                commit_sales_order_lines(
-                    order,
-                    order.lines.select_related("product_packaging__product"),
-                    request.user,
-                    now=now,
-                )
-            except InsufficientStockError as exc:
-                transaction.set_rollback(True)
-                return Response(
-                    {"detail": str(exc), "code": "validation_error"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            order.stock_committed_at = now
-            update_fields.append("stock_committed_at")
+            commit_uncommitted_sales_order(order, request.user, now=now)
+        except InsufficientStockError as exc:
+            transaction.set_rollback(True)
+            return Response(
+                {"detail": str(exc), "code": "validation_error"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         order.status = OrderStatus.VERIFIED
         order.verified_at = now
         order.verified_by = request.user

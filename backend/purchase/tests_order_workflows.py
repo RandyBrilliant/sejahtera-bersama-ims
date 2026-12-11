@@ -2,7 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
-from io import BytesIO
+from io import BytesIO, StringIO
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -433,6 +433,54 @@ class SalesStockReservedOnCreateTests(TestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertEqual(self._mass(), Decimal("5000"))
         self.assertFalse(order.stock_movements.exists())
+
+    def _legacy_order(self, code="SO-LEGACY-2", status=OrderStatus.AWAITING_PAYMENT, quantity="4"):
+        order = SalesOrder.objects.create(order_code=code, customer=self.customer, status=status)
+        SalesOrderLine.objects.create(
+            order=order, product_packaging=self.pkg, quantity=Decimal(quantity), unit_price_idr=25000
+        )
+        return order
+
+    def test_backfill_command_deducts_open_legacy_orders_once(self):
+        from django.core.management import call_command
+
+        awaiting = self._legacy_order("SO-LEGACY-A")
+        paid = self._legacy_order("SO-LEGACY-B", status=OrderStatus.PAYMENT_PROOF_UPLOADED)
+        cancelled = self._legacy_order("SO-LEGACY-C", status=OrderStatus.CANCELLED)
+        call_command("commit_open_sales_stock", stdout=StringIO())
+        self.assertEqual(self._mass(), Decimal("3000"))  # 5000 - 2 x (4 x 250 g)
+        for order in (awaiting, paid):
+            order.refresh_from_db()
+            self.assertIsNotNone(order.stock_committed_at)
+        cancelled.refresh_from_db()
+        self.assertIsNone(cancelled.stock_committed_at)
+
+        # Re-running changes nothing; verifying afterwards does not deduct again.
+        call_command("commit_open_sales_stock", stdout=StringIO())
+        self.assertEqual(self._mass(), Decimal("3000"))
+
+    def test_backfill_command_skips_order_when_stock_short(self):
+        from django.core.management import call_command
+
+        short = self._legacy_order("SO-LEGACY-BIG", quantity="40")  # 10 kg > 5 kg available
+        out = StringIO()
+        call_command("commit_open_sales_stock", stdout=out)
+        self.assertIn("skipped SO-LEGACY-BIG", out.getvalue())
+        self.assertEqual(self._mass(), Decimal("5000"))
+        short.refresh_from_db()
+        self.assertIsNone(short.stock_committed_at)
+
+    def test_editing_legacy_order_lines_deducts_stock(self):
+        order = self._legacy_order()
+        resp = self.client.patch(
+            f"/api/purchase/sales-orders/{order.pk}/",
+            {"lines": [{"product_packaging": self.pkg.pk, "quantity": "6"}]},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._mass(), Decimal("3500"))  # 6 x 250 g
+        order.refresh_from_db()
+        self.assertIsNotNone(order.stock_committed_at)
 
     def test_inventory_summary_cache_cleared(self):
         from django.core.cache import cache

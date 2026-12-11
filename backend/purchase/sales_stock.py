@@ -161,6 +161,26 @@ def commit_sales_order_lines(order, lines, user, *, now=None) -> None:
     invalidate_inventory_summary_on_commit()
 
 
+def commit_uncommitted_sales_order(order, user, *, now=None) -> bool:
+    """
+    Take a legacy order's lines out of stok utama if that never happened (orders created
+    before stock was reserved on creation have ``stock_committed_at`` unset). Returns True
+    when stock was deducted. Raises ``InsufficientStockError`` (nothing is written).
+    """
+    if order.stock_committed_at is not None:
+        return False
+    now = now or timezone.now()
+    commit_sales_order_lines(
+        order,
+        order.lines.select_related("product_packaging__product"),
+        user,
+        now=now,
+    )
+    order.stock_committed_at = now
+    order.save(update_fields=["stock_committed_at", "updated_at"])
+    return True
+
+
 def release_sales_order_stock(order, user, *, product_ids=None, note_prefix: str, now=None) -> None:
     """
     Return the order's outstanding mass to stok utama (all products, or only ``product_ids``)

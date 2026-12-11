@@ -22,6 +22,7 @@ from .models import (
 )
 from .sales_stock import (
     commit_sales_order_lines,
+    commit_uncommitted_sales_order,
     mass_by_product,
     resync_sales_order_stock,
 )
@@ -666,6 +667,9 @@ class SalesOrderSerializer(serializers.ModelSerializer):
                     instance.lines.select_related("product_packaging__product"),
                     user,
                 )
+            else:
+                # Legacy order whose stock was never taken out: deduct the edited lines now.
+                commit_uncommitted_sales_order(instance, user)
         recompute_order_totals(instance)
         instance.save(update_fields=["subtotal_idr", "tax_amount_idr", "total_idr", "updated_at", "updated_by"])
         return instance

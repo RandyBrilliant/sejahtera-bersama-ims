@@ -34,6 +34,10 @@ fi
 # Run Django migrations as appuser (migrations are committed in git — never makemigrations here).
 gosu ${APP_UID}:${APP_GID} python manage.py migrate --noinput
 
+# Deduct stock for open sales orders created before stock was reserved on creation (idempotent).
+gosu ${APP_UID}:${APP_GID} python manage.py commit_open_sales_stock \
+    || echo "WARNING: commit_open_sales_stock failed; run it manually."
+
 # Production: collect static files (served by Caddy)
 if [ "${DEBUG:-0}" = "0" ]; then
     gosu ${APP_UID}:${APP_GID} python manage.py collectstatic --noinput --clear 2>/dev/null || true
