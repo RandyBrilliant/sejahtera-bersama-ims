@@ -10,6 +10,7 @@ from django.db.models import (
     ExpressionWrapper,
     F,
     IntegerField,
+    Q,
     Sum,
     Value,
     When,
@@ -335,8 +336,56 @@ class PurchaseInOrderViewSet(viewsets.ModelViewSet):
         return Response(PurchaseInOrderSerializer(order, context={"request": request}).data, status=status.HTTP_200_OK)
 
 
+def _sales_by_invoice_date(start_d, end_d, start_dt, end_dt) -> dict:
+    """All sales in range, paid or not, by invoice date (creation date when it is empty)."""
+    orders = SalesOrder.objects.filter(
+        Q(invoice_date__gte=start_d, invoice_date__lte=end_d)
+        | Q(invoice_date__isnull=True, created_at__gte=start_dt, created_at__lte=end_dt)
+    ).exclude(status__in=(OrderStatus.DRAFT, OrderStatus.CANCELLED))
+    paid = Q(status=OrderStatus.VERIFIED)
+    summary = orders.aggregate(
+        order_count=Count("id"),
+        customer_count=Count("customer_id", distinct=True),
+        tax_idr=Coalesce(Sum("tax_amount_idr"), Value(0)),
+        paid_idr=Coalesce(Sum("total_idr", filter=paid), Value(0)),
+        paid_order_count=Count("id", filter=paid),
+        unpaid_idr=Coalesce(Sum("total_idr", filter=~paid), Value(0)),
+        unpaid_order_count=Count("id", filter=~paid),
+        # Last: these aliases shadow the columns of the same name for later aggregates.
+        subtotal_idr=Coalesce(Sum("subtotal_idr"), Value(0)),
+        total_idr=Coalesce(Sum("total_idr"), Value(0)),
+    )
+    qty_dec = DecimalField(max_digits=20, decimal_places=3)
+    kg_dec = DecimalField(max_digits=20, decimal_places=6)
+    money_dec = DecimalField(max_digits=24, decimal_places=3)
+    items = list(
+        SalesOrderLine.objects.filter(order__in=orders)
+        .values(
+            "product_packaging_id",
+            "product_packaging__label",
+            "product_packaging__product__variant_name",
+        )
+        .annotate(
+            total_quantity=Sum("quantity", output_field=qty_dec),
+            total_kg=Sum(
+                ExpressionWrapper(
+                    F("quantity") * F("product_packaging__net_mass_kg"),
+                    output_field=kg_dec,
+                )
+            ),
+            revenue_idr=Sum(_sales_line_revenue_expr(money_dec)),
+        )
+        .order_by("-revenue_idr")
+    )
+    summary["total_kg"] = sum((r["total_kg"] for r in items), Decimal("0"))
+    return {"summary": summary, "items": items}
+
+
 class SalesRevenueReportView(APIView):
-    """Aggregated revenue from verified sales orders in a date range (by verified_at)."""
+    """
+    Sales report for a date range: revenue from verified orders (by verified_at), plus
+    ``sales`` covering every order, paid or not, by invoice date.
+    """
 
     permission_classes = [SalesRevenueReportAccess]
 
@@ -419,6 +468,7 @@ class SalesRevenueReportView(APIView):
             "summary": summary,
             "by_customer": by_customer,
             "by_packaging": by_packaging,
+            "sales": _sales_by_invoice_date(start_d, end_d, start_dt, end_dt),
         }
         return Response(status=status.HTTP_200_OK, data=success_response(data=payload))
 

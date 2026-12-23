@@ -27,6 +27,7 @@ import {
   StatTile,
   type RankedRow,
 } from '@/components/admin/analytics/analytics-ui'
+import { SalesTotalPanel } from '@/components/admin/analytics/sales-total-panel'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -328,6 +329,19 @@ export function AdminAnalyticsPage() {
         onRangeChange={onRangeChange}
       />
       {rangeError ? <SectionError message={rangeError} /> : null}
+
+      {/* --------------------------------------------------------------- */}
+      {/* Sales total                                                     */}
+      {/* --------------------------------------------------------------- */}
+      {revenue.isError ? (
+        <SectionError message={httpErrorMessage(revenue.error)} />
+      ) : (
+        <SalesTotalPanel
+          report={revenue.data?.sales}
+          loading={loadingRevenue}
+          periodLabel={`${fmtDate(startDate)} – ${fmtDate(endDate)}`}
+        />
+      )}
 
       {/* --------------------------------------------------------------- */}
       {/* KPI strip                                                       */}

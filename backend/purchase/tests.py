@@ -100,6 +100,92 @@ class HppProfitReportViewTests(TestCase):
         self.assertEqual(data["cogs"]["material_idr"], 0)
 
 
+class SalesRevenueReportViewTests(TestCase):
+    def test_sales_include_unpaid_orders_by_invoice_date(self):
+        owner = User.objects.create_user("owner-rev", full_name="Owner", role=UserRole.LEADERSHIP)
+        customer = Customer.objects.create(name="Toko R", address="Jl. R")
+        product = Product.objects.create(
+            name="Bawang Goreng", variant_name="Original", price_per_kg_idr=100000
+        )
+        small = ProductPackaging.objects.create(product=product, label="250g", net_mass_kg=Decimal("0.25"))
+        large = ProductPackaging.objects.create(product=product, label="1 KG", net_mass_kg=Decimal("1"))
+
+        def at_noon(day):
+            return timezone.make_aware(datetime.combine(day, time(12, 0)))
+
+        def order(code, status, invoice_date, lines, verified_on=None):
+            total = sum(qty * price for _, qty, price in lines)
+            obj = SalesOrder.objects.create(
+                order_code=code,
+                customer=customer,
+                status=status,
+                invoice_date=invoice_date,
+                subtotal_idr=total,
+                total_idr=total,
+                verified_at=at_noon(verified_on) if verified_on else None,
+            )
+            for pkg, qty, price in lines:
+                SalesOrderLine.objects.create(
+                    order=obj, product_packaging=pkg, quantity=Decimal(qty), unit_price_idr=price
+                )
+            return obj
+
+        big = [(large, 9, 100000)]
+        # Invoiced in July, payment verified in August: a July sale, August revenue.
+        order(
+            "SO-R1",
+            OrderStatus.VERIFIED,
+            date(2026, 7, 1),
+            [(small, 8, 25000), (large, 3, 100000)],
+            verified_on=date(2026, 8, 2),
+        )
+        order("SO-R2", OrderStatus.AWAITING_PAYMENT, date(2026, 7, 31), [(small, 2, 25000)])
+        order("SO-R3", OrderStatus.PAYMENT_PROOF_UPLOADED, date(2026, 7, 15), [(small, 4, 25000)])
+        order("SO-R4", OrderStatus.CANCELLED, date(2026, 7, 5), big)
+        order("SO-R5", OrderStatus.AWAITING_PAYMENT, date(2026, 8, 1), big)
+        # No invoice date: falls back to the creation date.
+        undated = order("SO-R6", OrderStatus.AWAITING_PAYMENT, None, [(large, 1, 100000)])
+        SalesOrder.objects.filter(pk=undated.pk).update(created_at=at_noon(date(2026, 7, 20)))
+
+        client = APIClient()
+        client.force_authenticate(owner)
+        resp = client.get(
+            "/api/purchase/reports/sales-revenue/",
+            {"start_date": "2026-07-01", "end_date": "2026-07-31"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()["data"]
+        self.assertEqual(data["summary"]["verified_order_count"], 0)
+        summary = data["sales"]["summary"]
+        self.assertEqual(Decimal(str(summary.pop("total_kg"))), Decimal("7.5"))
+        self.assertEqual(
+            summary,
+            {
+                "order_count": 4,
+                "customer_count": 1,
+                "total_idr": 750000,
+                "subtotal_idr": 750000,
+                "tax_idr": 0,
+                "paid_idr": 500000,
+                "paid_order_count": 1,
+                "unpaid_idr": 250000,
+                "unpaid_order_count": 3,
+            },
+        )
+        items = [
+            (r["product_packaging_id"],)
+            + tuple(Decimal(str(r[k])) for k in ("total_quantity", "total_kg", "revenue_idr"))
+            for r in data["sales"]["items"]
+        ]
+        self.assertEqual(
+            items,
+            [
+                (large.pk, Decimal("4"), Decimal("4"), Decimal("400000")),
+                (small.pk, Decimal("14"), Decimal("3.5"), Decimal("350000")),
+            ],
+        )
+
+
 class CustomerTextUppercaseTests(TestCase):
     def test_address_and_notes_are_stored_uppercase(self):
         customer = Customer.objects.create(

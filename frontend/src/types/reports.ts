@@ -21,12 +21,33 @@ export type SalesRevenueByPackagingRow = {
   revenue_idr: string | number
 }
 
+export type SalesItemRow = SalesRevenueByPackagingRow & { total_kg: string | number }
+
+/** Semua penjualan (sudah maupun belum dibayar) menurut tanggal faktur, tanpa order batal. */
+export type SalesPeriodReport = {
+  summary: {
+    order_count: number
+    customer_count: number
+    total_idr: number
+    subtotal_idr: number
+    tax_idr: number
+    paid_idr: number
+    paid_order_count: number
+    unpaid_idr: number
+    unpaid_order_count: number
+    total_kg: string | number
+  }
+  items: SalesItemRow[]
+}
+
 export type SalesRevenueReportPayload = {
   start_date: string
   end_date: string
   summary: SalesRevenueSummary
   by_customer: SalesRevenueByCustomerRow[]
   by_packaging: SalesRevenueByPackagingRow[]
+  /** Kosong bila backend belum diperbarui. */
+  sales?: SalesPeriodReport
 }
 
 /** Baris agregat kas per kategori (nama field mengikuti serializer Django `values()`). */

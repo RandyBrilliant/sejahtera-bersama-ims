@@ -10,7 +10,29 @@ type Row = (string | number | null | undefined)[]
 
 function salesRevenueDetailRows(revenue: SalesRevenueReportPayload): Row[] {
   const rows: Row[] = []
-  rows.push(['Ringkasan'])
+  if (revenue.sales) {
+    const { summary: s, items } = revenue.sales
+    rows.push(['Total penjualan (semua order, menurut tanggal faktur)'])
+    rows.push(['Jumlah order', s.order_count])
+    rows.push(['Total penjualan (IDR)', s.total_idr])
+    rows.push(['Pembayaran diterima (IDR)', s.paid_idr])
+    rows.push(['Belum diterima (IDR)', s.unpaid_idr])
+    rows.push(['Pajak (IDR)', s.tax_idr])
+    rows.push(['Total terjual (kg)', toFiniteNumber(s.total_kg)])
+    rows.push([])
+    rows.push(['Varian produk', 'Label kemasan', 'Qty terjual', 'Kg terjual', 'Penjualan (IDR)'])
+    for (const r of items) {
+      rows.push([
+        r.product_packaging__product__variant_name,
+        r.product_packaging__label,
+        String(r.total_quantity),
+        toFiniteNumber(r.total_kg),
+        toFiniteNumber(r.revenue_idr),
+      ])
+    }
+    rows.push([])
+  }
+  rows.push(['Pendapatan terverifikasi (menurut tanggal pembayaran diterima)'])
   rows.push(['Order terverifikasi', revenue.summary.verified_order_count])
   rows.push(['Total pendapatan (IDR)', toFiniteNumber(revenue.summary.total_revenue_idr)])
   rows.push(['Total subtotal (IDR)', toFiniteNumber(revenue.summary.total_subtotal_idr ?? 0)])
@@ -79,7 +101,7 @@ function productionDetailRows(production: InventoryRangeRecapPayload): Row[] {
 
 export function buildSalesRevenueCsvRows(revenue: SalesRevenueReportPayload): Row[] {
   return [
-    ['Laporan pendapatan penjualan (order terverifikasi)'],
+    ['Laporan penjualan & pendapatan'],
     ['Periode', `${revenue.start_date} s/d ${revenue.end_date}`],
     [],
     ...salesRevenueDetailRows(revenue),

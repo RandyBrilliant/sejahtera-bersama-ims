@@ -278,6 +278,9 @@ Success payload (`code` + `data`):
 - `summary`: `verified_order_count`, `total_revenue_idr`, `total_subtotal_idr`, `total_tax_idr`
 - `by_customer`: list of `{ customer_id, customer__name, orders, revenue_idr }` sorted by revenue descending
 - `by_packaging`: list of `{ product_packaging_id, product_packaging__label, product_packaging__product__variant_name, total_quantity, revenue_idr }` sorted by revenue descending
+- `sales`: every order except draft/cancelled, **paid or not**, by **`invoice_date`** (creation date when empty)
+  - `summary`: `order_count`, `customer_count`, `total_idr`, `subtotal_idr`, `tax_idr`, `paid_idr`, `paid_order_count`, `unpaid_idr`, `unpaid_order_count`, `total_kg` (paid = verified)
+  - `items`: same fields as `by_packaging` plus `total_kg`
 
 Example:
 
@@ -294,7 +297,8 @@ Example:
       "total_tax_idr": 5000000
     },
     "by_customer": [],
-    "by_packaging": []
+    "by_packaging": [],
+    "sales": { "summary": {}, "items": [] }
   }
 }
 ```
