@@ -394,10 +394,11 @@ Methods:
 - `GET /`
 - `POST /`
 - `GET /{id}/`
+- `PATCH /{id}/` — body `{ "note": "..." }` only; Admin/Owner
 
 Write note:
 
-- Update/delete are intentionally disabled (ledger is immutable).
+- Apart from `note`, update/delete are intentionally disabled (ledger is immutable).
 
 Create example:
 
@@ -427,6 +428,7 @@ Methods:
 - `GET /`
 - `POST /`
 - `GET /{id}/`
+- `PATCH /{id}/` — body `{ "note": "..." }` only; Admin/Owner
 
 Create example:
 

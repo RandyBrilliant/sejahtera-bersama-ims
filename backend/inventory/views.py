@@ -7,6 +7,7 @@ from django.db.models.functions import Cast, Coalesce
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.filters import OrderingFilter
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -497,7 +498,36 @@ class RangeInventoryRecapView(APIView):
         return Response(status=status.HTTP_200_OK, data=success_response(data=payload))
 
 
-class IngredientStockMovementViewSet(InventorySummaryCacheMixin, AuditTrailMixin, viewsets.ModelViewSet):
+class MovementNoteEditMixin:
+    """The ledger is immutable except for the note, which Admin/Owner may correct via PATCH."""
+
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def get_permissions(self):
+        if self.action == "partial_update":
+            return [IngredientInventoryAccess()]
+        return super().get_permissions()
+
+    def partial_update(self, request, *args, **kwargs):
+        if set(request.data) != {"note"}:
+            return Response(
+                {"detail": "Hanya catatan mutasi yang dapat diubah.", "code": "validation_error"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        movement = self.get_object()
+        note_field = self.get_serializer().fields["note"]
+        try:
+            movement.note = note_field.run_validation(request.data["note"])
+        except DRFValidationError as exc:
+            raise DRFValidationError({"note": exc.detail}) from exc
+        movement.updated_by = request.user
+        movement.save(update_fields=["note", "updated_by", "updated_at"])
+        return Response(self.get_serializer(movement).data)
+
+
+class IngredientStockMovementViewSet(
+    MovementNoteEditMixin, InventorySummaryCacheMixin, AuditTrailMixin, viewsets.ModelViewSet
+):
     serializer_class = IngredientStockMovementSerializer
     permission_classes = [IngredientStockMovementAccess]
     pagination_class = StandardResultsSetPagination
@@ -513,7 +543,6 @@ class IngredientStockMovementViewSet(InventorySummaryCacheMixin, AuditTrailMixin
         "id",
     ]
     ordering = ["-movement_at"]
-    http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
         return IngredientStockMovement.objects.select_related(
@@ -603,7 +632,9 @@ class IngredientStockMovementViewSet(InventorySummaryCacheMixin, AuditTrailMixin
         return Response(created, status=status.HTTP_201_CREATED)
 
 
-class ProductStockMovementViewSet(InventorySummaryCacheMixin, AuditTrailMixin, viewsets.ModelViewSet):
+class ProductStockMovementViewSet(
+    MovementNoteEditMixin, InventorySummaryCacheMixin, AuditTrailMixin, viewsets.ModelViewSet
+):
     serializer_class = ProductStockMovementSerializer
     permission_classes = [IngredientInventoryAccess]
     pagination_class = StandardResultsSetPagination
@@ -626,7 +657,6 @@ class ProductStockMovementViewSet(InventorySummaryCacheMixin, AuditTrailMixin, v
         "id",
     ]
     ordering = ["-movement_at"]
-    http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
         return ProductStockMovement.objects.select_related(

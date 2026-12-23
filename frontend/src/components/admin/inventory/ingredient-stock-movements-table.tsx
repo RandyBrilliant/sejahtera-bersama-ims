@@ -8,6 +8,7 @@ import {
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import { StockMovementNote } from '@/components/admin/inventory/stock-movement-note'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -112,7 +113,12 @@ export function IngredientStockMovementsTable() {
         header: () => sortHeader('Catatan', 'note'),
         cell: ({ row }) => (
           <div className="max-w-[200px] space-y-0.5">
-            <p className="text-on-surface-variant truncate text-sm">{row.original.note || '—'}</p>
+            <StockMovementNote
+              kind="ingredient"
+              movementId={row.original.id}
+              itemName={row.original.ingredient_name}
+              note={row.original.note}
+            />
             {row.original.purchase_in_order != null && row.original.purchase_in_order_code ? (
               <Link
                 to={`/admin/pesanan/pembelian/${row.original.purchase_in_order}`}

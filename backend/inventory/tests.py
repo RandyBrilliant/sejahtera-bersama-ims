@@ -6,7 +6,14 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from account.models import UserRole
-from inventory.models import Ingredient, Product, ProductPackaging, ProductStockMovement, StockUnit
+from inventory.models import (
+    Ingredient,
+    IngredientStockMovement,
+    Product,
+    ProductPackaging,
+    ProductStockMovement,
+    StockUnit,
+)
 from inventory.product_stock import weighted_moving_average
 
 User = get_user_model()
@@ -221,6 +228,73 @@ class ProductMutasiPackagingBookkeepingTests(TestCase):
             format="json",
         )
         self.assertEqual(resp.status_code, 400)
+
+
+class MovementNoteEditTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("adm-note", full_name="Admin", role=UserRole.ADMIN)
+        self.owner = User.objects.create_user("own-note", full_name="Owner", role=UserRole.LEADERSHIP)
+        self.client = APIClient()
+        inventory = Ingredient.objects.create(name="Minyak", default_unit=StockUnit.LITER).inventory
+        product = Product.objects.create(
+            name="Bawang Goreng", variant_name="Original", price_per_kg_idr=100000
+        )
+        self.movements = {
+            "ingredient": IngredientStockMovement.objects.create(
+                ingredient_inventory=inventory,
+                movement_type="IN",
+                quantity=Decimal("5"),
+                note="lama",
+                movement_at=timezone.now(),
+            ),
+            "product": ProductStockMovement.objects.create(
+                product=product,
+                movement_type="IN",
+                mass_grams=Decimal("1000"),
+                note="lama",
+                movement_at=timezone.now(),
+            ),
+        }
+
+    def _patch(self, kind, body):
+        pk = self.movements[kind].pk
+        return self.client.patch(f"/api/inventory/{kind}-stock-movements/{pk}/", body, format="json")
+
+    def test_admin_and_owner_can_edit_and_clear_note(self):
+        for user in (self.admin, self.owner):
+            self.client.force_authenticate(user)
+            for kind, movement in self.movements.items():
+                with self.subTest(user=user.username, kind=kind):
+                    resp = self._patch(kind, {"note": " catatan baru "})
+                    self.assertEqual(resp.status_code, 200, resp.content)
+                    self.assertEqual(resp.data["note"], "CATATAN BARU")
+                    movement.refresh_from_db()
+                    self.assertEqual(movement.note, "CATATAN BARU")
+                    self.assertEqual(movement.updated_by, user)
+                    self.assertEqual(self._patch(kind, {"note": ""}).data["note"], "")
+
+    def test_only_note_can_change(self):
+        self.client.force_authenticate(self.admin)
+        for kind, movement in self.movements.items():
+            with self.subTest(kind=kind):
+                resp = self._patch(kind, {"note": "x", "movement_type": "OUT"})
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(self._patch(kind, {}).status_code, 400)
+                self.assertEqual(self._patch(kind, {"note": None}).status_code, 400)
+                url = f"/api/inventory/{kind}-stock-movements/{movement.pk}/"
+                self.assertEqual(self.client.put(url, {"note": "x"}, format="json").status_code, 405)
+                self.assertEqual(self.client.delete(url).status_code, 405)
+                movement.refresh_from_db()
+                self.assertEqual((movement.note, movement.movement_type), ("LAMA", "IN"))
+
+    def test_other_roles_cannot_edit(self):
+        for role in (UserRole.WAREHOUSE_STAFF, UserRole.FINANCE_STAFF, UserRole.SALES_STAFF):
+            self.client.force_authenticate(
+                User.objects.create_user(f"note-{role}".lower(), full_name="Staf", role=role)
+            )
+            for kind in self.movements:
+                with self.subTest(role=role, kind=kind):
+                    self.assertEqual(self._patch(kind, {"note": "x"}).status_code, 403)
 
 
 class ProductTepungSplitTests(TestCase):

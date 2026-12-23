@@ -293,6 +293,17 @@ export async function fetchProductStockMovements(
   return data
 }
 
+export type StockMovementKind = 'ingredient' | 'product'
+
+/** Hanya catatan yang dapat diubah; data stok pada mutasi tetap. */
+export async function updateStockMovementNote(
+  kind: StockMovementKind,
+  id: number,
+  note: string
+): Promise<void> {
+  await api.patch(`/api/inventory/${kind}-stock-movements/${id}/`, { note })
+}
+
 export async function createProductStockMovement(
   body: ProductStockMovementCreateInput
 ): Promise<ProductStockMovement> {

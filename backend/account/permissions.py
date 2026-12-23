@@ -178,7 +178,7 @@ class IngredientStockMovementAccess(permissions.BasePermission):
     """
     Ingredient goods receipt / goods issue (mutasi bahan):
     - Read: all internal roles + owner
-    - Write (create only): Admin, Owner, Warehouse
+    - Create: Admin, Owner, Warehouse (editing a note is Admin/Owner, see the viewset)
     """
 
     message = ApiMessage.PERMISSION_DENIED

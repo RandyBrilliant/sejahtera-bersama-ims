@@ -33,6 +33,8 @@ import {
   updateIngredientInventory,
   updateProduct,
   updateProductPackaging,
+  updateStockMovementNote,
+  type StockMovementKind,
 } from '@/api/inventory'
 import type {
   IngredientCreateInput,
@@ -324,6 +326,21 @@ export function useCreateProductStockMovementMutation() {
     mutationFn: (input: ProductStockMovementCreateInput) =>
       createProductStockMovement(input),
     onSuccess: () => invalidateAllInventory(qc),
+  })
+}
+
+export function useUpdateStockMovementNoteMutation(kind: StockMovementKind) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, note }: { id: number; note: string }) =>
+      updateStockMovementNote(kind, id, note),
+    onSuccess: () =>
+      qc.invalidateQueries({
+        queryKey:
+          kind === 'ingredient'
+            ? inventoryKeys.ingredientMovements()
+            : inventoryKeys.productMovements(),
+      }),
   })
 }
 
