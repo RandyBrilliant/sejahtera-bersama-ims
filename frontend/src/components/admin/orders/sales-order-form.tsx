@@ -120,6 +120,9 @@ type CartItem = {
   unit_price_per_kg_idr: string
 }
 
+const WAITING_STOCK_MESSAGE =
+  'Stok belum cukup, jadi belum dikurangi. Admin dapat memprosesnya di Gudang → Mutasi produk.'
+
 let cartUidSeq = 0
 function newCartUid(): string {
   cartUidSeq += 1
@@ -568,12 +571,14 @@ function SalesOrderFormInner({ mode, orderId, initial, onCancel, onSaved }: Inne
           notes: notes.trim().toUpperCase(),
           lines: payloadLines,
         })
-        alert.success('Berhasil', 'Order penjualan dibuat.')
+        if (o.stock_committed_at) alert.success('Berhasil', 'Order penjualan dibuat.')
+        else alert.warning('Order dibuat, menunggu stok', WAITING_STOCK_MESSAGE)
         onSaved(o.id)
       } else {
         if (!orderId) return
-        await updateMut.mutateAsync(body)
-        alert.success('Berhasil', 'Order penjualan diperbarui.')
+        const o = await updateMut.mutateAsync(body)
+        if (o.stock_committed_at) alert.success('Berhasil', 'Order penjualan diperbarui.')
+        else alert.warning('Order diperbarui, menunggu stok', WAITING_STOCK_MESSAGE)
         onSaved(orderId)
       }
     } catch (err) {

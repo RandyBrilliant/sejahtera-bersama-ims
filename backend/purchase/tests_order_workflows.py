@@ -27,6 +27,7 @@ from purchase.models import (
     PurchaseInOrder,
     SalesOrder,
     SalesOrderLine,
+    _invoice_date_h_plus_one,
 )
 
 User = get_user_model()
@@ -516,6 +517,55 @@ class SalesStockReservedOnCreateTests(TestCase):
         self.client.post(f"{url}cancel/")
         self.assertEqual(self._mass(), Decimal("5000"))
         self.assertEqual(self._movement_days(order_id), {moved})
+
+    def _create_dated(self, day, quantity):
+        return self.client.post(
+            "/api/purchase/sales-orders/",
+            {
+                "customer": self.customer.pk,
+                "invoice_date": day.isoformat(),
+                "lines": [{"product_packaging": self.pkg.pk, "quantity": quantity}],
+            },
+            format="json",
+        )
+
+    def test_short_stock_is_rejected_up_to_the_default_invoice_date(self):
+        for day in (timezone.localdate(), _invoice_date_h_plus_one()):
+            with self.subTest(day=day):
+                self.assertEqual(self._create_dated(day, "40").status_code, 400)
+        self.assertFalse(SalesOrder.objects.exists())
+
+    def test_later_order_waits_for_stock_when_short(self):
+        later = _invoice_date_h_plus_one() + timedelta(days=1)
+        resp = self._create_dated(later, "40")  # 10 kg > 5 kg available
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertIsNone(resp.data["stock_committed_at"])
+        self.assertEqual(resp.data["total_idr"], 1000000)
+        order = SalesOrder.objects.get(pk=resp.data["id"])
+        self.assertEqual(self._mass(), Decimal("5000"))
+        self.assertFalse(order.stock_movements.exists())
+        url = "/api/purchase/sales-orders/"
+        pending = self.client.get(url, {"stock_pending": "true"})
+        self.assertEqual([r["id"] for r in pending.data["results"]], [order.pk])
+
+        # Still short after an edit: saved and still waiting.
+        def edit(quantity):
+            return self.client.patch(
+                f"{url}{order.pk}/",
+                {"lines": [{"product_packaging": self.pkg.pk, "quantity": quantity}]},
+                format="json",
+            )
+
+        resp = edit("36")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertIsNone(resp.data["stock_committed_at"])
+        self.assertEqual(self._mass(), Decimal("5000"))
+
+        # Stock arrives: deducted once, dated by the invoice date.
+        Product.objects.filter(pk=self.product.pk).update(remaining_mass_grams=Decimal("20000"))
+        self.assertEqual(self.client.post(f"{url}{order.pk}/commit-stock/").status_code, 200)
+        self.assertEqual(self._mass(), Decimal("11000"))
+        self.assertEqual(self._movement_days(order.pk), {later})
 
     def test_backfill_dates_movement_by_invoice_date(self):
         from django.core.management import call_command

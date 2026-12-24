@@ -21,6 +21,7 @@ from .models import (
     _invoice_date_h_plus_one,
 )
 from .sales_stock import (
+    InsufficientStockError,
     commit_sales_order_lines,
     commit_uncommitted_sales_order,
     mass_by_product,
@@ -581,14 +582,22 @@ class SalesOrderSerializer(serializers.ModelSerializer):
                 updated_by=updated_by,
             )
         # Goods leave stok utama as soon as the order exists (before payment is verified).
-        order.stock_committed_at = timezone.now()
-        # Raises InsufficientStockError (rolled back; SalesOrderViewSet turns it into a 400).
-        commit_sales_order_lines(
-            order,
-            order.lines.select_related("product_packaging__product"),
-            user,
-            now=order.stock_committed_at,
-        )
+        now = timezone.now()
+        try:
+            commit_sales_order_lines(
+                order,
+                order.lines.select_related("product_packaging__product"),
+                user,
+                now=now,
+            )
+            order.stock_committed_at = now
+        except InsufficientStockError:
+            # An order for a later day may wait for production: it is saved without taking
+            # stock and listed under ``stock_pending``. The default invoice date is already
+            # the next working day, so only dates beyond it count as "later". Any other
+            # order is rolled back; SalesOrderViewSet turns the error into a 400.
+            if order.invoice_date <= _invoice_date_h_plus_one():
+                raise
         recompute_order_totals(order)
         order.save(
             update_fields=["subtotal_idr", "tax_amount_idr", "total_idr", "stock_committed_at", "updated_at"]
@@ -672,8 +681,11 @@ class SalesOrderSerializer(serializers.ModelSerializer):
                     user,
                 )
             else:
-                # Legacy order whose stock was never taken out: deduct the edited lines now.
-                commit_uncommitted_sales_order(instance, user)
+                # Stock was never taken out: deduct the edited lines now, or keep waiting.
+                try:
+                    commit_uncommitted_sales_order(instance, user)
+                except InsufficientStockError:
+                    pass
         recompute_order_totals(instance)
         instance.save(update_fields=["subtotal_idr", "tax_amount_idr", "total_idr", "updated_at", "updated_by"])
         return instance

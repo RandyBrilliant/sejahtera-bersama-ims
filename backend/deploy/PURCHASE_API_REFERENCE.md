@@ -230,6 +230,7 @@ Creates **product stock OUT** movements and decreases stock.
 
 - **POST** `/api/purchase/sales-orders/{id}/commit-stock/` — Admin/Owner; deducts stock for an open order that never had it deducted. List them with `?stock_pending=true`.
 - Stock is deducted when the order is saved; its movements are dated by `invoice_date` (`created_at` = entry time).
+- When stock is short, creating returns 400, unless `invoice_date` is later than the default (next working day): then the order is saved with `stock_committed_at: null` and waits under `?stock_pending=true`.
 
 - **GET** `/api/purchase/sales-orders/{id}/invoice-pdf/`
 - Auth: same as sales order **read** (all internal roles).
