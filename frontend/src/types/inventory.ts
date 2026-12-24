@@ -229,6 +229,8 @@ export type ProductStockMovementListParams = {
   product?: number
   product_packaging?: number
   movement_type?: StockMovementType | ''
+  start_date?: string
+  end_date?: string
 }
 
 export type IngredientCreateInput = {

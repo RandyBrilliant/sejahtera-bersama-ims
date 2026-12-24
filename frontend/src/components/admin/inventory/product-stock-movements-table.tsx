@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom'
 import { StockMovementNote } from '@/components/admin/inventory/stock-movement-note'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DateRangePickerInput } from '@/components/ui/date-range-picker-input'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -46,6 +47,20 @@ function fmtDt(iso: string) {
     dateStyle: 'short',
     timeStyle: 'short',
   })
+}
+
+function fmtDate(iso: string) {
+  return new Date(iso).toLocaleDateString('id-ID', { dateStyle: 'short' })
+}
+
+function isSameDay(a: string, b: string) {
+  return new Date(a).toDateString() === new Date(b).toDateString()
+}
+
+function isAfterToday(iso: string) {
+  const endOfToday = new Date()
+  endOfToday.setHours(23, 59, 59, 999)
+  return new Date(iso) > endOfToday
 }
 
 export function ProductStockMovementsTable() {
@@ -163,7 +178,22 @@ export function ProductStockMovementsTable() {
         accessorKey: 'movement_at',
         header: () => sortHeader('Waktu mutasi', 'movement_at', { preferDesc: true }),
         cell: ({ row }) => (
-          <span className="text-sm whitespace-nowrap">{fmtDt(row.original.movement_at)}</span>
+          <div className="space-y-0.5 text-sm whitespace-nowrap">
+            {row.original.sales_order != null ? (
+              // Bertanggal faktur; jamnya hanya jam pencatatan, jadi tidak ditampilkan.
+              <p>{fmtDate(row.original.movement_at)}</p>
+            ) : (
+              <p>{fmtDt(row.original.movement_at)}</p>
+            )}
+            {isAfterToday(row.original.movement_at) ? (
+              <Badge variant="outline">Terjadwal</Badge>
+            ) : null}
+            {!isSameDay(row.original.movement_at, row.original.created_at) ? (
+              <p className="text-on-surface-variant text-xs">
+                Dicatat {fmtDate(row.original.created_at)}
+              </p>
+            ) : null}
+          </div>
         ),
       },
     ],
@@ -199,6 +229,21 @@ export function ProductStockMovementsTable() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        <DateRangePickerInput
+          className="w-[min(100%,280px)]"
+          startDate={params.start_date ?? ''}
+          endDate={params.end_date ?? ''}
+          placeholder="Semua tanggal"
+          ariaLabel="Rentang tanggal mutasi"
+          onChange={({ start, end }) =>
+            setParams((p) => ({
+              ...p,
+              page: 1,
+              start_date: start || undefined,
+              end_date: end || undefined,
+            }))
+          }
+        />
         <Select
           value={movementFilter}
           onValueChange={(v) =>
@@ -274,7 +319,9 @@ export function ProductStockMovementsTable() {
                     colSpan={columns.length}
                     className="text-on-surface-variant py-10 text-center text-sm"
                   >
-                    Belum ada mutasi produk.
+                    {params.start_date || params.end_date
+                      ? 'Tidak ada mutasi pada rentang tanggal ini.'
+                      : 'Belum ada mutasi produk.'}
                   </TableCell>
                 </TableRow>
               ) : (

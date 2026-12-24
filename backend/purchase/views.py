@@ -33,6 +33,7 @@ from account.pagination import StandardResultsSetPagination
 from account.permissions import (
     CustomerAccess,
     CustomerSpecialPriceAccess,
+    IngredientInventoryAccess,
     IsOwner,
     PurchaseInOrderAccess,
     SalesOrderAccess,
@@ -59,6 +60,7 @@ from .filters import (
 )
 from .invoice_pdf import build_sales_order_invoice_pdf
 from .models import (
+    OPEN_ORDER_STATUSES,
     Customer,
     CustomerProductPrice,
     OrderStatus,
@@ -787,6 +789,31 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
         order.verified_by = request.user
         order.updated_by = request.user
         order.save(update_fields=update_fields)
+        return Response(SalesOrderSerializer(order, context={"request": request}).data, status=status.HTTP_200_OK)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=[IngredientInventoryAccess],
+        url_path="commit-stock",
+    )
+    @transaction.atomic
+    def commit_stock(self, request, pk=None):
+        """Deduct stock for an open order that never had it deducted (Admin/Owner)."""
+        order = SalesOrder.objects.select_for_update().get(pk=self.get_object().pk)
+        if order.stock_committed_at is not None or order.status not in OPEN_ORDER_STATUSES:
+            return Response(
+                {"detail": "Stok order ini tidak perlu dikurangi lagi.", "code": "validation_error"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            commit_uncommitted_sales_order(order, request.user)
+        except InsufficientStockError as exc:
+            transaction.set_rollback(True)
+            return Response(
+                {"detail": str(exc), "code": "validation_error"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response(SalesOrderSerializer(order, context={"request": request}).data, status=status.HTTP_200_OK)
 
     @action(

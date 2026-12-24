@@ -10,6 +10,10 @@ recomputed from the ledger at any time:
 - ``release_sales_order_stock`` — IN that returns the order's net outstanding mass
   (on cancel, or for products whose quantity changed when lines are edited).
 
+Stock itself changes right away, but movements are dated by the order's invoice date
+(``movement_at_for_order``): an order entered on the 2nd for the 19th holds its stock from
+the 2nd and shows in the ledger on the 19th. ``created_at`` keeps the real entry time.
+
 Callers must run inside ``transaction.atomic``.
 """
 
@@ -17,6 +21,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
@@ -42,6 +47,21 @@ def mass_by_product(lines) -> dict[int, Decimal]:
     for line in lines:
         totals[line.product_packaging.product_id] += line_mass_grams(line)
     return dict(totals)
+
+
+def movement_at_for_order(order, recorded_at):
+    """Order's invoice date (entry date when empty) at the local time the movement was recorded."""
+    day = order.invoice_date or timezone.localdate(order.created_at)
+    local_time = timezone.localtime(recorded_at).time()
+    return timezone.make_aware(datetime.combine(day, local_time))
+
+
+def redate_sales_order_movements(order) -> None:
+    """Move the order's ledger rows after its invoice date changed (stock is unaffected)."""
+    movements = list(ProductStockMovement.objects.filter(sales_order=order))
+    for mv in movements:
+        mv.movement_at = movement_at_for_order(order, mv.created_at)
+    ProductStockMovement.objects.bulk_update(movements, ["movement_at"])
 
 
 def _lock_products(product_ids) -> dict[int, Product]:
@@ -154,7 +174,7 @@ def commit_sales_order_lines(order, lines, user, *, now=None) -> None:
             unit_cost_per_kg_idr=cost_per_kg,
             tepung_mass_grams=line_tepung[line.pk],
             note=f"PENGIRIMAN PENJUALAN {order.order_code}",
-            movement_at=now,
+            movement_at=movement_at_for_order(order, now),
             created_by=user,
             updated_by=user,
         )
@@ -229,7 +249,7 @@ def release_sales_order_stock(order, user, *, product_ids=None, note_prefix: str
             unit_cost_per_kg_idr=row.cost_per_kg.quantize(Decimal("0.0001")),
             tepung_mass_grams=tepung,
             note=f"{note_prefix} {order.order_code}",
-            movement_at=now,
+            movement_at=movement_at_for_order(order, now),
             created_by=user,
             updated_by=user,
         )

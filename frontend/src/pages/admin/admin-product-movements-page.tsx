@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 
+import { PendingStockOrders } from '@/components/admin/inventory/pending-stock-orders'
 import { ProductStockMovementsTable } from '@/components/admin/inventory/product-stock-movements-table'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/use-auth'
@@ -8,6 +9,7 @@ import { useAuth } from '@/hooks/use-auth'
 export function AdminProductMovementsPage() {
   const { user } = useAuth()
   const canCreate = user?.role !== 'WAREHOUSE_STAFF'
+  const canProcessStock = user?.role === 'ADMIN' || user?.role === 'LEADERSHIP'
 
   return (
     <div className="space-y-8">
@@ -31,6 +33,8 @@ export function AdminProductMovementsPage() {
           </Button>
         ) : null}
       </div>
+
+      {canProcessStock ? <PendingStockOrders /> : null}
 
       <ProductStockMovementsTable />
     </div>

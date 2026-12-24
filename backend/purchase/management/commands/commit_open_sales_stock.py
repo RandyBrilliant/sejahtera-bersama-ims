@@ -8,15 +8,8 @@ order creation (``stock_committed_at`` unset). Idempotent: committed orders are 
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from purchase.models import OrderStatus, SalesOrder
+from purchase.models import OPEN_ORDER_STATUSES, SalesOrder
 from purchase.sales_stock import InsufficientStockError, commit_uncommitted_sales_order
-
-OPEN_STATUSES = (
-    OrderStatus.DRAFT,
-    OrderStatus.SUBMITTED,
-    OrderStatus.AWAITING_PAYMENT,
-    OrderStatus.PAYMENT_PROOF_UPLOADED,
-)
 
 
 class Command(BaseCommand):
@@ -27,7 +20,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, dry_run=False, **options):
         pending = SalesOrder.objects.filter(
-            status__in=OPEN_STATUSES, stock_committed_at__isnull=True
+            status__in=OPEN_ORDER_STATUSES, stock_committed_at__isnull=True
         ).order_by("created_at", "pk")
         committed = skipped = 0
         for order_id, code in pending.values_list("pk", "order_code"):

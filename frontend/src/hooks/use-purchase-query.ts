@@ -39,7 +39,9 @@ import {
   updateWilayah,
   verifyPurchaseInOrder,
   verifySalesOrder,
+  commitSalesOrderStock,
 } from '@/api/purchase'
+import { inventoryKeys } from '@/hooks/use-inventory-query'
 import type { SalesReceiptMode } from '@/api/purchase'
 import type {
   CustomerProductPriceCreateInput,
@@ -357,6 +359,17 @@ export function useVerifySalesOrderByIdMutation() {
     onSuccess: (_data, orderId) => {
       invalidatePurchaseQueries(qc)
       void qc.invalidateQueries({ queryKey: purchaseKeys.salesOrderDetail(orderId) })
+    },
+  })
+}
+
+export function useCommitSalesOrderStockMutation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (orderId: number) => commitSalesOrderStock(orderId),
+    onSuccess: () => {
+      invalidatePurchaseQueries(qc)
+      void qc.invalidateQueries({ queryKey: inventoryKeys.all })
     },
   })
 }

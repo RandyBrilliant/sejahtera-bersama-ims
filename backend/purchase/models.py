@@ -18,6 +18,15 @@ class OrderStatus(models.TextChoices):
     VERIFIED = "VERIFIED", _("Verified by owner")
     CANCELLED = "CANCELLED", _("Cancelled")
 
+# Not yet verified nor cancelled: these orders must hold their stock.
+OPEN_ORDER_STATUSES = (
+    OrderStatus.DRAFT,
+    OrderStatus.SUBMITTED,
+    OrderStatus.AWAITING_PAYMENT,
+    OrderStatus.PAYMENT_PROOF_UPLOADED,
+)
+
+
 class SalesOrderStatus(models.TextChoices):
     AWAITING_PAYMENT = OrderStatus.AWAITING_PAYMENT, _("Menunggu pembayaran")
     PAYMENT_PROOF_UPLOADED = OrderStatus.PAYMENT_PROOF_UPLOADED, _("Sudah bayar")

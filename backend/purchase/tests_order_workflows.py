@@ -1,12 +1,16 @@
 """Integration tests for purchase/sales cancel locking and verify flows."""
 
-from datetime import date
+from datetime import date, datetime, timedelta
+from datetime import timezone as dt_timezone
 from decimal import Decimal
+from importlib import import_module
 from io import BytesIO, StringIO
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from account.models import UserRole
@@ -469,6 +473,121 @@ class SalesStockReservedOnCreateTests(TestCase):
         self.assertEqual(self._mass(), Decimal("5000"))
         short.refresh_from_db()
         self.assertIsNone(short.stock_committed_at)
+
+    def _movement_days(self, order_id):
+        moves = self.product.stock_movements.filter(sales_order_id=order_id)
+        return {timezone.localdate(mv.movement_at) for mv in moves}
+
+    def test_order_for_later_date_holds_stock_now_and_is_dated_by_invoice(self):
+        later = timezone.localdate() + timedelta(days=17)
+        resp = self.client.post(
+            "/api/purchase/sales-orders/",
+            {
+                "customer": self.customer.pk,
+                "invoice_date": later.isoformat(),
+                "lines": [{"product_packaging": self.pkg.pk, "quantity": "4"}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        order_id = resp.data["id"]
+        self.assertEqual(self._mass(), Decimal("4000"))
+        self.assertEqual(self._movement_days(order_id), {later})
+        movement = self.product.stock_movements.get()
+        self.assertEqual(timezone.localdate(movement.created_at), timezone.localdate())
+
+        # Rescheduling and changing quantity keep every row on the new date.
+        moved = later + timedelta(days=3)
+        url = f"/api/purchase/sales-orders/{order_id}/"
+        resp = self.client.patch(
+            url,
+            {
+                "invoice_date": moved.isoformat(),
+                "lines": [{"product_packaging": self.pkg.pk, "quantity": "6"}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._mass(), Decimal("3500"))
+        self.assertEqual(self.product.stock_movements.count(), 3)
+        self.assertEqual(self._movement_days(order_id), {moved})
+
+        # Cancelling nets the order to zero on that same date.
+        self.client.post(f"{url}cancel/")
+        self.assertEqual(self._mass(), Decimal("5000"))
+        self.assertEqual(self._movement_days(order_id), {moved})
+
+    def test_backfill_dates_movement_by_invoice_date(self):
+        from django.core.management import call_command
+
+        order = self._legacy_order()
+        SalesOrder.objects.filter(pk=order.pk).update(invoice_date=date(2026, 10, 15))
+        call_command("commit_open_sales_stock", stdout=StringIO())
+        self.assertEqual(self._movement_days(order.pk), {date(2026, 10, 15)})
+
+    def test_migration_redates_only_sales_movements(self):
+        migration = import_module("inventory.migrations.0021_sales_movements_use_invoice_date")
+        dated = self._create("1").data["id"]
+        undated = self._create("1").data["id"]
+        SalesOrder.objects.filter(pk=dated).update(invoice_date=date(2026, 10, 15))
+        SalesOrder.objects.filter(pk=undated).update(
+            invoice_date=None,
+            created_at=datetime(2026, 11, 2, 18, 0, tzinfo=dt_timezone.utc),  # 3 Nov in Jakarta
+        )
+        moves = self.product.stock_movements
+        written = datetime(2026, 12, 11, 18, 30, tzinfo=dt_timezone.utc)
+        moves.update(movement_at=written, created_at=written)
+        manual = moves.create(
+            product=self.product, movement_type="IN", mass_grams=Decimal("1"), movement_at=written
+        )
+        migration.use_invoice_date(apps, None)
+        self.assertEqual(self._movement_days(dated), {date(2026, 10, 15)})
+        self.assertEqual(self._movement_days(undated), {date(2026, 11, 3)})
+        manual.refresh_from_db()
+        self.assertEqual(manual.movement_at, written)
+        self.assertEqual(self._mass(), Decimal("4500"))
+
+        migration.use_recorded_time(apps, None)
+        self.assertEqual(moves.get(sales_order_id=dated).movement_at, written)
+
+    def test_movements_can_be_filtered_by_day(self):
+        order_id = self._create("1").data["id"]
+        # 23:30 on 31 Oct in Jakarta.
+        self.product.stock_movements.update(
+            movement_at=datetime(2026, 10, 31, 16, 30, tzinfo=dt_timezone.utc)
+        )
+        url = "/api/inventory/product-stock-movements/"
+        october = self.client.get(url, {"start_date": "2026-10-01", "end_date": "2026-10-31"})
+        self.assertEqual([r["sales_order"] for r in october.data["results"]], [order_id])
+        november = self.client.get(url, {"start_date": "2026-11-01"})
+        self.assertEqual(november.data["count"], 0)
+
+    def test_pending_stock_orders_are_listed_and_can_be_committed(self):
+        list_url = "/api/purchase/sales-orders/"
+        self._create("1")
+        self._legacy_order("SO-LEGACY-X", status=OrderStatus.CANCELLED)
+        order = self._legacy_order("SO-LEGACY-Y", quantity="40")  # 10 kg, 4.75 kg available
+        listed = self.client.get(list_url, {"stock_pending": "true"})
+        self.assertEqual([r["order_code"] for r in listed.data["results"]], ["SO-LEGACY-Y"])
+
+        commit_url = f"{list_url}{order.pk}/commit-stock/"
+        resp = self.client.post(commit_url)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Stok utama tidak cukup", resp.data["detail"])
+        self.assertEqual(self._mass(), Decimal("4750"))
+
+        for role in (UserRole.SALES_STAFF, UserRole.WAREHOUSE_STAFF):
+            staff = User.objects.create_user(f"st-{role}".lower(), full_name="Staf", role=role)
+            self.client.force_authenticate(staff)
+            self.assertEqual(self.client.post(commit_url).status_code, 403)
+        self.client.force_authenticate(self.admin)
+
+        Product.objects.filter(pk=self.product.pk).update(remaining_mass_grams=Decimal("12000"))
+        self.assertEqual(self.client.post(commit_url).status_code, 200)
+        self.assertEqual(self._mass(), Decimal("2000"))
+        self.assertEqual(self.client.post(commit_url).status_code, 400)  # never twice
+        self.assertEqual(self._mass(), Decimal("2000"))
+        self.assertEqual(self.client.get(list_url, {"stock_pending": "true"}).data["count"], 0)
 
     def test_editing_legacy_order_lines_deducts_stock(self):
         order = self._legacy_order()

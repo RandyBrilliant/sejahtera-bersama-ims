@@ -101,6 +101,9 @@ class IngredientStockMovementFilter(filters.FilterSet):
 
 
 class ProductStockMovementFilter(filters.FilterSet):
+    # Whole calendar days in the server timezone, both ends inclusive.
+    start_date = filters.DateFilter(field_name="movement_at", lookup_expr="date__gte")
+    end_date = filters.DateFilter(field_name="movement_at", lookup_expr="date__lte")
     movement_at_from = filters.DateTimeFilter(field_name="movement_at", lookup_expr="gte")
     movement_at_to = filters.DateTimeFilter(field_name="movement_at", lookup_expr="lte")
 

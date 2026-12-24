@@ -430,6 +430,8 @@ Methods:
 - `GET /{id}/`
 - `PATCH /{id}/` — body `{ "note": "..." }` only; Admin/Owner
 
+Filter by day with `start_date` / `end_date` (YYYY-MM-DD, inclusive, by `movement_at`).
+
 Create example:
 
 ```json

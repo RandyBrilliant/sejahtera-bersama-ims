@@ -49,6 +49,7 @@ function buildSalesOrderQuery(params: SalesOrdersListParams): string {
   if (params.customer != null) search.set('customer', String(params.customer))
   if (params.start_date) search.set('start_date', params.start_date)
   if (params.end_date) search.set('end_date', params.end_date)
+  if (params.stock_pending) search.set('stock_pending', 'true')
   const qs = search.toString()
   return qs ? `?${qs}` : ''
 }
@@ -267,6 +268,12 @@ export async function verifySalesOrder(id: number): Promise<SalesOrder> {
   const { data } = await api.post<SalesOrder>(
     `/api/purchase/sales-orders/${id}/verify/`
   )
+  return data
+}
+
+/** Kurangi stok untuk order terbuka yang stoknya belum pernah dikurangi. */
+export async function commitSalesOrderStock(id: number): Promise<SalesOrder> {
+  const { data } = await api.post<SalesOrder>(`/api/purchase/sales-orders/${id}/commit-stock/`)
   return data
 }
 

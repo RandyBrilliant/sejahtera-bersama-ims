@@ -144,6 +144,8 @@ export type SalesOrdersListParams = {
   customer?: number
   start_date?: string
   end_date?: string
+  /** Order terbuka yang stoknya belum dikurangi. */
+  stock_pending?: boolean
 }
 
 export type CustomersListParams = {

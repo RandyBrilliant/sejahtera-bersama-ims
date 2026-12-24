@@ -228,6 +228,9 @@ Creates **product stock OUT** movements and decreases stock.
 
 #### Download invoice PDF (sales)
 
+- **POST** `/api/purchase/sales-orders/{id}/commit-stock/` — Admin/Owner; deducts stock for an open order that never had it deducted. List them with `?stock_pending=true`.
+- Stock is deducted when the order is saved; its movements are dated by `invoice_date` (`created_at` = entry time).
+
 - **GET** `/api/purchase/sales-orders/{id}/invoice-pdf/`
 - Auth: same as sales order **read** (all internal roles).
 - Response: `application/pdf` attachment, filename `{order_code}-invoice.pdf`.

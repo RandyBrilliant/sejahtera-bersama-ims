@@ -24,6 +24,7 @@ from .sales_stock import (
     commit_sales_order_lines,
     commit_uncommitted_sales_order,
     mass_by_product,
+    redate_sales_order_movements,
     resync_sales_order_stock,
 )
 from .utils import next_order_code, recompute_order_totals
@@ -632,12 +633,15 @@ class SalesOrderSerializer(serializers.ModelSerializer):
         validated_data.pop("status", None)
         validated_data.pop("due_date", None)
         validated_data.pop("tax_amount_idr", None)
+        old_invoice_date = instance.invoice_date
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.due_date = None
         instance.tax_amount_idr = 0
         instance.updated_by = user
         instance.save()
+        if instance.invoice_date != old_invoice_date:
+            redate_sales_order_movements(instance)
         if lines_data is not None:
             if instance.status not in (OrderStatus.DRAFT, OrderStatus.SUBMITTED, OrderStatus.AWAITING_PAYMENT):
                 raise serializers.ValidationError({"lines": ["Baris hanya dapat diubah saat status masih draft/submitted/awaiting payment."]})

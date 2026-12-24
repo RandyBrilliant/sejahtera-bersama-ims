@@ -193,6 +193,8 @@ function buildProductMovementQuery(params: ProductStockMovementListParams): stri
     search.set('product_packaging', String(params.product_packaging))
   }
   if (params.movement_type) search.set('movement_type', params.movement_type)
+  if (params.start_date) search.set('start_date', params.start_date)
+  if (params.end_date) search.set('end_date', params.end_date)
   const qs = search.toString()
   return qs ? `?${qs}` : ''
 }

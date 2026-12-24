@@ -1,7 +1,14 @@
+from django.db.models import Q
 from django_filters import rest_framework as filters
 from rest_framework.filters import OrderingFilter
 
-from .models import Customer, CustomerProductPrice, PurchaseInOrder, SalesOrder
+from .models import (
+    OPEN_ORDER_STATUSES,
+    Customer,
+    CustomerProductPrice,
+    PurchaseInOrder,
+    SalesOrder,
+)
 
 
 class CustomerFilter(filters.FilterSet):
@@ -47,6 +54,8 @@ class PurchaseInOrderFilter(filters.FilterSet):
 
 
 class SalesOrderFilter(filters.FilterSet):
+    # Open orders whose goods were never taken out of stok utama.
+    stock_pending = filters.BooleanFilter(method="filter_stock_pending")
     start_date = filters.DateFilter(method="filter_start_date")
     end_date = filters.DateFilter(method="filter_end_date")
 
@@ -55,6 +64,10 @@ class SalesOrderFilter(filters.FilterSet):
 
     def filter_end_date(self, queryset, _name, value):
         return queryset.filter(created_at__date__lte=value)
+
+    def filter_stock_pending(self, queryset, _name, value):
+        pending = Q(stock_committed_at__isnull=True, status__in=OPEN_ORDER_STATUSES)
+        return queryset.filter(pending if value else ~pending)
 
     class Meta:
         model = SalesOrder
